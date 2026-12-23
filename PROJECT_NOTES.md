@@ -140,3 +140,20 @@ npm run test:e2e
 - 損失報告的版面與比較圖表
 
 V2 同樣受紅線與三大避坑守則約束，開工前先確認範圍。
+
+
+## 目前版本與狀態
+
+| 項目 | 內容 |
+|---|---|
+| 版本 | V1：穩定、手機與離線 |
+| 狀態 | 已正式上線 |
+| V1 合併日期 | 2026-12-23 |
+| V1 分支 | `feature/v1-mobile-offline-stabilize`（PR #1，分支 commit `b43d122`） |
+| PR #1 合併 commit | `77d61756ee5739358eb98296c006296f9cb6ee6f` |
+| 正式網址 | <https://gamnia2002-maker.github.io/floating-solar-loss-sim/> |
+| GitHub Pages 來源 | `main` 分支根目錄 `/`（legacy build） |
+
+- 2026-12-23 經蓋瑞核准，將 PR #1（V1）合併至 `main`，並由 GitHub Pages 正式上線。
+- 同一 commit `b43d122` 的 pull request 檢查 12 項 Playwright 全過；push 觸發的檢查中，iPhone 390 與 375「拖曳抽屜不影響 3D 手勢、鏡頭與模擬進度」兩項在等待 `#skip` 後 `simPlaying` 變為 false 時逾時，屬 CI 環境效能造成的時間敏感性問題，待後續處理。
+- V2 尚未開工，需待蓋瑞確認範圍、模型與額度上限後再另行交辦。
