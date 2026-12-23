@@ -23,6 +23,10 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 | `curve.js` | 在 Worker 計算風速損失曲線 |
 | `view.js` | Three.js 場景與三段畫質 |
 | `report.js` | A4 報告與 PDF |
+| `claims.js` | V2：四維損失分類、PD 自負額、BI 等待期，純計算 |
+| `advice.js` | V2：11 種事故的中英文損防、減損與蒐證建議 |
+| `i18n.js` | V2：中英文字典、句子樣板與單位 |
+| `export.js` | V2：簡報摘要、JSON 與 CSV 的組裝，純字串 |
 | `sw.js` | 離線快取 |
 | `vendor/three/` | Three.js 0.170.0 本地檔案 |
 
@@ -31,7 +35,8 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 - 不重寫 3D 物理引擎，不重建 3D 模型。
 - 不改成 React 或 TypeScript，不加入任何前端建置步驟。
 - 不新增第 12 種事故。
-- 介面與文件使用臺灣繁體中文，不使用簡體字與破折號。
+- 介面與文件使用臺灣繁體中文，不使用簡體字與破折號。英文介面同樣不使用破折號。
+- 介面、建議、報告、匯出與文件不出現任何公司或廠牌名稱，署名只用 Gary Chen。
 
 ## 案場規模與事故清單
 
@@ -73,7 +78,7 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 - 非關鍵粒子只指火焰與煙霧的粒子。斜雨不減量，火光 PointLight 的亮度與位置也不受粒子比率影響。
 - 陰影的 `bias` 與 `normalBias` 隨解析度調整，避免低解析度出現條紋。
 - 使用者的選擇存在 localStorage 的 `fpv-quality`，值為 `high`、`balanced` 或 `low`。
-- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。
+- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`lang`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。
 
 ## 手機底部抽屜
 
@@ -91,14 +96,73 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 - 開關抽屜只改變畫布高度。鏡頭位置與模擬進度都不可重設。
 - 安全區使用 `env(safe-area-inset-*)`，直立與橫放都有處理。
 
+## V2 理賠專業化
+
+### 四維損失分類
+
+`claims.js` 的 `dimensions(sim)` 只讀取模擬狀態，拆出四個獨立維度。模擬引擎 `sim.js` 沒有修改。
+
+| 維度 | 英文 | 主要指標 | 判定方式 |
+|---|---|---|---|
+| 明確受損 | Confirmed Damage | 毛 PD 金額 | 引擎列入修復清單的設備 |
+| 疑似待檢測 | Suspected / Inspection Pending | 模組片數 | 未列為受損，但有隱裂疑慮、受熱、煙燻、與故障組串同串，或位於位移、受擠壓的浮台 |
+| 事故暴露 | Incident Exposure | 重置價值 | 危害涵蓋或須納入清查的資產，不等於損失 |
+| 電氣不可用 | Electrical Unavailability | 停機 kWp | 無法送電的組串，包含設備完好但送不出電的組串 |
+
+不可相加的原因是同一片模組可以同時出現在多個維度，單位也不同。因此：
+
+- 回傳資料固定帶有 `additive: false` 與中英文警語，不提供任何合計欄位。
+- 面板、報告、簡報摘要、JSON 與 CSV 都顯示「各維度獨立呈現，不可直接相加」。CSV 每個維度的主要列另外在說明欄重複一次，避免只複製部分列時遺失警語。
+- 已受損的模組不會再算進疑似待檢測。受損的模組一定在暴露範圍內。
+
+暴露範圍的假設：颱風、地震與水位驟降為全場，其中水位驟降不含岸上設備。繫纜斷裂與竊盜為受影響的整座浮島。撞擊為落點 10 m 內。雷擊為 60 m 內。冰雹為設定的影響半徑。電纜進水為同一迴路。火災為曾受熱、燃燒或煙燻的模組。
+
+冰雹隱裂在引擎中只有片數，`microCracks()` 以同一組公式還原位置。修改 `sim.js` 的冰雹公式時要同步修改，單元測試會核對兩邊片數。
+
+### 自負額與 BI 等待期
+
+| 參數 | 預設 | 上限 |
+|---|---|---|
+| PD 自負額，固定金額 | NT$ 500,000 | 1 兆元 |
+| PD 自負額，毛 PD 比例 | 5% | 100% |
+| BI 等待期 | 7 天 | 3,650 天 |
+| 修復停機天數 | 30 天 | 3,650 天 |
+| 每日發電營收 | 自動推算 | 1 兆元 |
+
+- 每日營收自動推算為不可用容量 × 3.5 小時 × NT$ 4.5。使用者輸入後改用手動值，清空或按「改用自動推算」可還原。
+- 淨 PD 為毛 PD 減自負額，扣除額最多等於毛 PD。淨 BI 為修復天數減等待期的天數乘上每日營收，等待期扣除最多等於修復天數。
+- 所有輸入都先經過 `fixInputs()`。負數、空字串、NaN、正負 Infinity 與非數值都視為 0，每日營收無法解讀時改用自動推算，超過上限時取上限。結果不會出現負數、NaN 或 Infinity。
+- 參數存在 localStorage 的 `fpv-claims`。
+- 介面與匯出都標示「示範假設參數，不代表實際保險賠款」。
+
+### 11 種事故建議
+
+`advice.js` 每種事故都有損防建議、緊急減損措施與理賠蒐證重點三欄，中英文各三條，採建議性措辭。面板依實際發生的事故顯示，報告以三欄表格呈現。
+
+### 中英文雙語
+
+- 按鈕在工具列最前面，桌機與手機相同。偏好存在 localStorage 的 `fpv-lang`，值為 `zh` 或 `en`，預設繁體中文。
+- 中文是原文，也是字典的鍵值。`tr()` 依序查完整字句、單位、樣板，最後才依標點拆開翻譯，查不到時保留原文。
+- 模擬引擎只輸出中文，切換語系時只重新翻譯既有文字，不重跑模擬。鏡頭、進度、抽屜、分頁與捲動位置都不變。
+- `index.html` 直接寫中文即可，`app.js` 啟動時會記下每個文字節點與無障礙標籤。新增文字時要在 `i18n.js` 補上英文，漏譯會被單元測試抓到。
+- 3D 場景裡的案場招牌是模型貼圖，不隨語系改變。
+
+### 匯出
+
+- 複製簡報摘要：先用剪貼簿 API，沒有權限時改用選取複製，兩者都失敗會開啟文字視窗並全選內容。
+- JSON：四維明細與警語、PD 與 BI 的輸入及淨額、修復明細、中英文建議、免責聲明與署名。
+- CSV：開頭有 UTF-8 BOM，換行為 CRLF，依 RFC 4180 跳脫，每列固定 5 欄。以等號、加號、減號或 @ 開頭的文字會加上單引號，避免被試算表當成公式。
+- 報告每一頁都附有純文字內容，供螢幕報讀與自動化測試使用。
+
 ## 離線展示
 
 頁面載入時沒有任何外部網路請求。唯一的外部網址是「模型依據」裡的參考案例，使用者點擊才會開啟。
 
-`sw.js` 預先快取以下檔案：
+`sw.js` 目前的快取版本為 `fpv-offline-v2`，預先快取以下檔案：
 
 - `./`、`index.html`、`thumb.jpg`
 - `app.js`、`assets.js`、`curve.js`、`fields.js`、`plant.js`、`report.js`、`sim.js`、`view.js`
+- V2 新增：`advice.js`、`claims.js`、`export.js`、`i18n.js`
 - `vendor/three/three.module.min.js`
 - `vendor/three/addons/controls/OrbitControls.js`
 
@@ -119,41 +183,54 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`：Vitest，檢查案場規模、11 種事故、物理核心、畫質規格、離線檔案清單，以及文字是否有簡體字或破折號。
-- `npm run test:e2e`：Playwright，以 Chromium 與 SwiftShader 執行，內建本地靜態伺服器。涵蓋桌機 1440x900、iPhone 390x844 與 375x667、三段畫質、抽屜手勢與離線重載。
+- `npm test`：Vitest，檢查案場規模、11 種事故、物理核心、畫質規格、離線檔案清單，以及文字是否有簡體字、破折號或公司名稱。V2 另外檢查四維不可相加、自負額與 BI 的極端輸入、建議完整性、引擎輸出的英文對照，以及 JSON 與 CSV 格式。
+- `npm run test:e2e`：Playwright，以 Chromium 與 SwiftShader 執行，內建本地靜態伺服器。涵蓋桌機 1440x900、iPhone 390x844 與 375x667、三段畫質、抽屜手勢與離線重載。V2 另外涵蓋語系切換、試算即時重算、複製與匯出、中英文報告，以及手機版面。
 - SwiftShader 以 CPU 算圖，瀏覽器測試需要數分鐘。它不能代表真實手機的 GPU 效能，上線前仍應以實機確認流暢度與安全區。
 - GitHub Actions 的 `.github/workflows/ci.yml` 會在 push 與 pull request 時執行兩組測試。
 
+### 「直接看結果」逾時的根因與修正
+
+- 現象：慢速 GitHub Actions runner 上，按下 `#skip` 後 `simPlaying` 遲遲不變為 false，200 秒後逾時。
+- 根因：主迴圈每一幀只給模擬 45 毫秒。沒有 GPU 時一幀算圖可能要數秒，計算只分到百分之幾的時間，總時間取決於算圖速度而不是計算量。按鈕狀態與測試的輪詢條件都沒有問題。
+- 修正：`app.js` 量測上一幀算圖耗時，「直接看結果」的計算時間改為 45 毫秒與算圖耗時兩者取大，最多 1 秒。一般裝置維持 45 毫秒。固定步長不變，所以結果相同。
+- 原測試的條件與逾時設定都沒有放寬。另外新增一項測試，刻意讓每幀多花 400 毫秒，確認幀數與計算量成正比。
+
 ## 路線圖
 
-### V1：穩定、手機與離線（本版）
+### V1：穩定、手機與離線
 
 - 本地 Three.js 與 Service Worker 離線展示
 - 手機三段底部抽屜
 - 三段 GPU 畫質
 - Vitest、Playwright 與 GitHub Actions 保護網
 
-### V2：候選方向，尚未定案
+### V2：理賠專業化、雙語與匯出（本版）
+
+- 四維損失分類、PD 自負額與 BI 等待期試算
+- 11 種事故的中英文損防、減損與蒐證建議
+- 完整中英文介面與報告
+- 簡報摘要、JSON 與 CSV 匯出
+
+### 後續候選方向，尚未定案
 
 - 依實機量測結果調整三段畫質的預設值
-- 情境匯出與匯入，方便跨裝置攜帶
-- 損失報告的版面與比較圖表
+- 情境匯入，方便跨裝置攜帶
+- 損失報告的比較圖表
 
-V2 同樣受紅線與三大避坑守則約束，開工前先確認範圍。
-
+後續版本同樣受紅線與三大避坑守則約束，開工前先確認範圍。
 
 ## 目前版本與狀態
 
 | 項目 | 內容 |
 |---|---|
-| 版本 | V1：穩定、手機與離線 |
-| 狀態 | 已正式上線 |
+| 正式版本 | V1：穩定、手機與離線，已上線 |
+| 開發版本 | V2：理賠專業化、雙語與匯出 |
+| V2 分支 | `feature/v2-claims-bilingual-export`，尚未合併 |
 | V1 合併日期 | 2026-12-23 |
 | V1 分支 | `feature/v1-mobile-offline-stabilize`（PR #1，分支 commit `b43d122`） |
 | PR #1 合併 commit | `77d61756ee5739358eb98296c006296f9cb6ee6f` |
 | 正式網址 | <https://gamnia2002-maker.github.io/floating-solar-loss-sim/> |
 | GitHub Pages 來源 | `main` 分支根目錄 `/`（legacy build） |
 
-- 2026-12-23 經蓋瑞核准，將 PR #1（V1）合併至 `main`，並由 GitHub Pages 正式上線。
-- 同一 commit `b43d122` 的 pull request 檢查 12 項 Playwright 全過；push 觸發的檢查中，iPhone 390 與 375「拖曳抽屜不影響 3D 手勢、鏡頭與模擬進度」兩項在等待 `#skip` 後 `simPlaying` 變為 false 時逾時，屬 CI 環境效能造成的時間敏感性問題，待後續處理。
-- V2 尚未開工，需待蓋瑞確認範圍、模型與額度上限後再另行交辦。
+- 2026-12-23 經 Gary Chen 核准，將 PR #1（V1）合併至 `main`，並由 GitHub Pages 正式上線。
+- 同一 commit `b43d122` 的 pull request 檢查 12 項 Playwright 全過；push 觸發的檢查中，iPhone 390 與 375「拖曳抽屜不影響 3D 手勢、鏡頭與模擬進度」兩項在等待 `#skip` 後 `simPlaying` 變為 false 時逾時，根因與修正見上方「直接看結果」一節。

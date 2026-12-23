@@ -1,4 +1,5 @@
 // 不可破壞保護網（瀏覽器層）：Chromium 與 SwiftShader WebGL 實際載入、操作與離線重載
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { startServer } from './static-server.mjs';
 
@@ -28,9 +29,25 @@ async function open(page, tier) {
 const debug = page => page.evaluate(() => ({ ...window.__fpvDebug, shadowMapActual: window.__fpv.view.sun.shadow.map?.width ?? 0, fire: window.__fpv.view.fl.intensity, steps: window.__fpv.sim.steps, camPos: window.__fpvDebug.camPos.map(v => +v.toFixed(3)) }));
 const fireAt = (page, inc, T) => page.evaluate(([inc, T, MID]) => {
   const { sim, set, fire } = window.__fpv; set(inc); const [x, z] = sim.mpos(MID);
-  fire(T || { kind: 'module', id: MID, name: '測試模組', x, y: .7, z });
+  fire(T || { kind: 'module', id: MID, name: 'C-26 第 4 片', x, y: .7, z });
 }, [inc, T, MID]);
 const started = (page, inc) => expect.poll(async () => { const d = await debug(page); return d.simInc === inc && d.steps > 0; }).toBe(true);
+const NORTH = { kind: 'water', name: '浮島 A 北側水面', x: -52, y: 0, z: -72 };
+const NOTE = { zh: '各維度獨立呈現，不可直接相加', en: 'Each dimension is reported independently and must not be summed.' };
+const DISCLAIMER = { zh: '示範假設參數，不代表實際保險賠款', en: 'Illustrative assumptions only; not actual insurance indemnity.' };
+const finished = async (page, inc) => { await fireAt(page, inc); await expect.poll(async () => { const d = await debug(page); return d.simInc === inc && d.simDone && !d.simPlaying; }, { timeout: 120000 }).toBe(true); };
+// 頁面上殘留的中日韓文字，包含收合區塊、對話框與無障礙標籤
+const leftover = page => page.evaluate(() => {
+  const re = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/, out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) if (re.test(n.data) && !['STYLE', 'SCRIPT'].includes(n.parentNode.tagName)) out.push(n.data.trim());
+  for (const e of document.querySelectorAll('[aria-label],[placeholder]')) for (const a of ['aria-label', 'placeholder']) if (re.test(e.getAttribute(a) || '')) out.push(e.getAttribute(a)); return out;
+});
+// 頁面與目前可見的面板都沒有水平溢出，標題列與工具列不重疊
+async function tidy(page) {
+  expect(await page.evaluate(() => { const r = document.documentElement; return [r.scrollWidth - r.clientWidth, ...[...document.querySelectorAll('.pane')].filter(p => p.checkVisibility()).map(p => p.scrollWidth - p.clientWidth)].filter(v => v > 0); }), '水平溢出').toEqual([]);
+  const [a, b] = [await page.locator('#head').boundingBox(), await page.locator('#cams').boundingBox()];
+  expect(a.x + a.width <= b.x || a.y + a.height <= b.y, '標題列與工具列重疊').toBe(true);
+}
 
 test.describe('桌機 1440x900', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
@@ -109,6 +126,88 @@ test.describe('桌機 1440x900', () => {
     expect(await debug(page)).toMatchObject({ islands: 4, panels: 4608, incidents: 11, shadowsEnabled: true });
     await fireAt(page, 'impactInc'); await started(page, 'impactInc');
     expect(await page.evaluate(async () => [typeof (await import(new URL('report.js', location.href).href)).pages, (await fetch('curve.js')).ok])).toEqual(['function', true]);
+    expect(await page.evaluate(() => Promise.all(['./', 'advice.js', 'claims.js', 'export.js', 'i18n.js', 'report.js'].map(async f => (await fetch(f)).status)))).toEqual([200, 200, 200, 200, 200, 200]);
+    // 斷網時雙語、試算與匯出內容一樣可用
+    await expect.poll(async () => (await debug(page)).simDone, { timeout: 120000 }).toBe(true);
+    await expect(page.locator('#dl li')).toHaveCount(4); await page.click('#lang [data-l="en"]'); await expect(page.locator('#dnote')).toHaveText(NOTE.en);
+    expect(await page.evaluate(() => window.__fpv.exported('brief'))).toContain(DISCLAIMER.en);
+  });
+
+  test('算圖很慢時，直接看結果仍能很快算完', async ({ page }) => {
+    await open(page, 'low');
+    await fireAt(page, 'typhoonInc', NORTH); await started(page, 'typhoonInc');
+    // 模擬沒有 GPU 的裝置：每幀多花 400 毫秒，並記錄計算耗時與幀數
+    await page.evaluate(() => {
+      const { view, sim } = window.__fpv, frame = view.frame, step = sim.step; window.__slow = { frames: 0, ms: 0 };
+      view.frame = function (...a) { if (window.__fpvDebug.simPlaying) window.__slow.frames++; const t = performance.now(); while (performance.now() - t < 400); return frame.apply(this, a); };
+      sim.step = function () { const t = performance.now(); step.call(this); window.__slow.ms += performance.now() - t; };
+    });
+    await page.click('#skip'); await expect.poll(async () => (await debug(page)).simPlaying, { timeout: 200000 }).toBe(false);
+    const { frames, ms } = await page.evaluate(() => window.__slow); expect((await debug(page)).simDone).toBe(true);
+    expect(frames).toBeLessThanOrEqual(Math.ceil(ms / 200) + 12); // 固定 45 毫秒時需要 ms / 45 幀；多出的 12 幀留給按下按鈕之前
+  });
+
+  test('中英文即時切換，不重設模擬、鏡頭與條件', async ({ page }) => {
+    await open(page, 'low'); await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hant-TW');
+    await fireAt(page, 'typhoonInc', NORTH); await started(page, 'typhoonInc'); await page.click('#pause'); await expect(page.locator('#pause')).toHaveText('繼續');
+    await page.evaluate(() => { window.__sim = window.__fpv.sim; }); const before = await debug(page), same = { simInc: 'typhoonInc', simPlaying: true, simDone: false, steps: before.steps, camPos: before.camPos };
+    await page.click('#lang [data-l="en"]');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en'); await expect(page.locator('#lang [data-l="en"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#t-inc')).toHaveText('Incident'); await expect(page.locator('#inc [data-k="typhoonInc"]')).toHaveText('Typhoon'); await expect(page.locator('#pause')).toHaveText('Resume'); await expect(page.locator('#dnote')).toHaveText(NOTE.en); await expect(page.locator('#cdis')).toHaveText(DISCLAIMER.en);
+    await expect(page.locator('#offline-badge')).toHaveText('Offline ready'); await expect(page.locator('#qual [data-q="high"]')).toHaveText('High');
+    expect(await debug(page)).toMatchObject({ ...same, lang: 'en' }); expect(await page.evaluate(() => window.__sim === window.__fpv.sim)).toBe(true);
+    expect(await leftover(page)).toEqual([]); await tidy(page);
+    for (const k of INCIDENTS) { await page.click(`#inc button[data-k="${k}"]`); expect(await leftover(page), k).toEqual([]); }
+    for (const t of ['ast', 'scn', 'inc']) { await page.click(`#t-${t}`); await tidy(page); }
+    await page.click('#lang [data-l="zh"]'); await expect(page.locator('#t-inc')).toHaveText('事故'); await expect(page.locator('#dnote')).toHaveText(`${NOTE.zh}。`);
+    expect(await debug(page)).toMatchObject({ ...same, lang: 'zh' }); await tidy(page);
+    await page.click('#lang [data-l="en"]'); await page.reload({ waitUntil: 'domcontentloaded' }); await ready(page); await expect(page.locator('#t-inc')).toHaveText('Incident'); expect(await leftover(page)).toEqual([]);
+  });
+
+  test('四維損失面板，自負額與 BI 即時重算且沒有負數', async ({ page }) => {
+    await open(page, 'low'); await finished(page, 'impactInc');
+    await expect(page.locator('#dl li b')).toHaveText(['明確受損', '疑似待檢測', '事故暴露', '電氣不可用']); await expect(page.locator('#dnote')).toHaveText(`${NOTE.zh}。`); await expect(page.locator('#cdis')).toHaveText(`${DISCLAIMER.zh}。`);
+    for (const v of ['loss', 'mitigation', 'evidence']) await expect(page.locator(`#advice ul[data-v="${v}"] li`)).toHaveCount(3);
+    const before = await debug(page), gross = await page.evaluate(() => JSON.parse(window.__fpv.exported('json')).pd.gross), dims = await page.locator('#dl').textContent(), net = page.locator('#cpd tr.net td').last(), bi = page.locator('#cbi tr.net td').last(), nt = v => `NT$ ${v.toLocaleString('en-US')}`;
+    const set = async (k, v) => { await page.fill(`#c-${k}`, v); await page.press(`#c-${k}`, 'Tab'); };
+    expect(gross).toBeGreaterThan(1000);
+    await page.fill('#c-dedFixed', '1000'); await expect(net).toHaveText(nt(gross - 1000)); // 輸入當下就重算
+    await set('dedFixed', '999999999999'); await expect(net).toHaveText('NT$ 0');
+    await set('dedFixed', '-500'); await expect(page.locator('#c-dedFixed')).toHaveValue('0'); await expect(net).toHaveText(nt(gross));
+    await set('dedFixed', ''); await expect(page.locator('#c-dedFixed')).toHaveValue('0'); await expect(net).toHaveText(nt(gross));
+    await page.selectOption('#c-dedMode', 'pct'); await expect(page.locator('#f-fixed')).toBeHidden(); await set('dedPct', '50'); await expect(net).toHaveText(nt(Math.round(gross - gross / 2)));
+    await set('dedPct', '400'); await expect(page.locator('#c-dedPct')).toHaveValue('100'); await expect(net).toHaveText('NT$ 0');
+    await set('repairDays', '30'); await set('waitDays', '7'); await set('dailyRevenue', '2000'); await expect(bi).toHaveText('NT$ 46,000');
+    await set('waitDays', '99'); await expect(bi).toHaveText('NT$ 0');
+    await page.click('#cauto'); await expect(page.locator('#cauto')).toBeHidden(); expect(await page.locator('#claim').textContent()).not.toMatch(/NaN|Infinity|-\d/);
+    expect(await page.locator('#dl').textContent()).toBe(dims); expect(await debug(page)).toMatchObject({ simDone: true, steps: before.steps, camPos: before.camPos }); await tidy(page);
+    await page.reload({ waitUntil: 'domcontentloaded' }); await ready(page); await finished(page, 'impactInc'); await expect(page.locator('#c-dedMode')).toHaveValue('pct'); await expect(page.locator('#c-waitDays')).toHaveValue('99'); // 參數會保留
+  });
+
+  test('一鍵複製簡報摘要，沒有權限時可手動複製', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(server.url).origin });
+    await open(page, 'low'); await finished(page, 'impactInc');
+    for (const [l, done, words] of [['zh', '已複製', ['明確受損', '電氣不可用', '淨 PD', '淨 BI', '等待期']], ['en', 'Copied', ['Confirmed Damage', 'Electrical Unavailability', 'Net PD', 'Net BI', 'Waiting period']]]) {
+      await page.click(`#lang [data-l="${l}"]`); await page.click('#copy'); await expect(page.locator('#copy')).toHaveText(done);
+      const t = await page.evaluate(() => navigator.clipboard.readText()); for (const w of [...words, NOTE[l], DISCLAIMER[l], 'Gary Chen']) expect(t).toContain(w); expect(t).not.toMatch(/[\u2013\u2014\u2015\u2e3a\u2e3b]/);
+    }
+    await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }); document.execCommand = () => false; });
+    await page.click('#copy'); await expect(page.locator('#dt')).toBeVisible(); expect(await page.locator('#dtx').inputValue()).toBe(await page.evaluate(() => window.__fpv.exported('brief')));
+    expect(await page.evaluate(() => { const e = document.getElementById('dtx'); return e.selectionEnd - e.selectionStart === e.value.length; })).toBe(true); await page.click('#dtc'); await expect(page.locator('#dt')).toBeHidden();
+  });
+
+  test('JSON 與 CSV 匯出，以及中英文可列印報告', async ({ page }) => {
+    await open(page, 'low'); await finished(page, 'impactInc');
+    const grab = async id => { const [d] = await Promise.all([page.waitForEvent('download'), page.click(id)]); return [d.suggestedFilename(), await readFile(await d.path())]; };
+    for (const [l, inc, four, tables] of [['zh', '硬物撞擊', '四維損失分類', ['損防建議', '緊急減損措施', '理賠蒐證重點', '淨 PD', '淨 BI']], ['en', 'Impact', 'Four loss dimensions', ['Loss Control', 'Emergency Mitigation', 'Claims Evidence Checklist', 'Net PD', 'Net BI']]]) {
+      await page.click(`#lang [data-l="${l}"]`);
+      const [jn, jb] = await grab('#xjson'), j = JSON.parse(jb.toString('utf8')); expect(jn).toMatch(/\.json$/); expect(jn).toContain(inc);
+      expect(j).toMatchObject({ language: l === 'en' ? 'en' : 'zh-TW', author: 'Gary Chen', incident: { code: 'impactInc' }, dimensions: { additive: false, notice: NOTE }, disclaimer: DISCLAIMER }); expect(j.advice.zh.loss).toHaveLength(3);
+      const [cn, cb] = await grab('#xcsv'); expect(cn).toMatch(/\.csv$/); expect([...cb.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]); expect(cb.toString('utf8')).toContain(NOTE[l]); expect(cb.toString('utf8')).toContain('\r\n');
+      await page.click('#report'); await expect(page.locator('#rmsg')).toHaveText(l === 'en' ? /^\d+ pages\.$/ : /^共 \d+ 頁。$/);
+      const t = (await page.locator('#rp .sr').allTextContents()).join('\n'); for (const w of [four, NOTE[l], DISCLAIMER[l], 'Gary Chen', ...tables]) expect(t).toContain(w); if (l === 'en') expect(t).not.toMatch(/[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/);
+      expect(await page.locator('#rp img').count()).toBeGreaterThan(1); await expect(page.locator('#dpdf')).toBeEnabled(); await page.click('#rc');
+    }
   });
 });
 
@@ -147,6 +246,26 @@ for (const [width, height] of [[390, 844], [375, 667]]) test.describe(`iPhone ${
     for (const t of ['high', 'low']) { await page.tap(`#qual [data-q="${t}"]`); await expect.poll(async () => { const d = await debug(page); return [d.dpr, d.shadowMapActual, d.particleScale]; }).toEqual(TIERS[t]); }
     await page.reload({ waitUntil: 'domcontentloaded' }); await ready(page);
     expect((await debug(page)).quality).toBe('low');
+  });
+
+  test('雙語、四維損失與試算在手機不破版，也不重設模擬', async ({ page }) => {
+    await open(page, 'low'); await at(page, 'peek'); await tidy(page);
+    for (const l of ['zh', 'en']) await expect(page.locator(`#lang [data-l="${l}"]`)).toBeInViewport({ ratio: .95 });
+    await page.tap('#lang [data-l="en"]'); await expect(page.locator('#t-res')).toHaveText('Results'); await tidy(page); expect(await leftover(page)).toEqual([]);
+    for (const q of Object.keys(TIERS)) await expect(page.locator(`#qual [data-q="${q}"]`)).toBeInViewport({ ratio: .95 });
+    await finished(page, 'impactInc'); await at(page, 'half'); await page.tap('#grab'); await at(page, 'full');
+    await page.evaluate(() => { window.__sim = window.__fpv.sim; }); const before = await debug(page), same = { simInc: 'impactInc', simDone: true, steps: before.steps, camPos: before.camPos };
+    for (const l of ['zh', 'en']) {
+      // 抽屜全開時工具列仍有一部分在標題列下方，直接觸發按鈕的點擊事件即可驗證切換結果
+      await page.locator(`#lang [data-l="${l}"]`).evaluate(e => e.click()); await expect(page.locator('#dnote')).toHaveText(l === 'en' ? NOTE.en : `${NOTE.zh}。`); await at(page, 'full'); await tidy(page);
+      await expect(page.locator('#dl li')).toHaveCount(4); expect(await debug(page)).toMatchObject({ ...same, lang: l }); expect(await page.evaluate(() => window.__sim === window.__fpv.sim)).toBe(true);
+      // 結果頁的每個可見元件都在螢幕寬度內，按鈕高度足以觸控，也不互相重疊
+      expect(await page.evaluate(() => [...document.querySelectorAll('#res *')].filter(e => e.checkVisibility() && !e.closest('svg')).map(e => [e.id || e.className || e.tagName, e.getBoundingClientRect()]).filter(([, r]) => r.width && (r.left < -.5 || r.right > innerWidth + .5)).map(([n]) => n))).toEqual([]);
+      const boxes = await page.locator('#acts button').evaluateAll(b => b.map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }));
+      boxes.forEach((a, i) => { expect(a[3] - a[1]).toBeGreaterThanOrEqual(44); boxes.slice(i + 1).forEach(b => expect(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]).toBe(true)); });
+    }
+    await page.fill('#c-dedFixed', '999999999999'); await expect(page.locator('#cpd tr.net td').last()).toHaveText('NT$ 0'); await page.fill('#c-waitDays', '9999'); await expect(page.locator('#cbi tr.net td').last()).toHaveText('NT$ 0');
+    expect(await debug(page)).toMatchObject(same); await page.reload({ waitUntil: 'domcontentloaded' }); await ready(page); await expect(page.locator('#t-res')).toHaveText('Results');
   });
 
   test('拖曳抽屜不影響 3D 手勢、鏡頭與模擬進度', async ({ page }) => {
