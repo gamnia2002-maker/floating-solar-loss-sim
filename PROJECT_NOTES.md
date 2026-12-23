@@ -223,14 +223,17 @@ npm run test:e2e
 
 | 項目 | 內容 |
 |---|---|
-| 正式版本 | V1：穩定、手機與離線，已上線 |
-| 開發版本 | V2：理賠專業化、雙語與匯出 |
-| V2 分支 | `feature/v2-claims-bilingual-export`，尚未合併 |
+| 正式版本 | V2：理賠專業化、雙語與匯出，已上線 |
+| V2 分支 | `feature/v2-claims-bilingual-export`（PR #2，分支 commit `4f7d811`） |
+| PR #2 合併 commit | `b389f29620e11242dfd5e8f4991cdf0d5ce2391f` |
+| PR #2 CI | 保護網測試 run `51318888175`（pull_request）通過 |
+| V2 合併日期 | 2026-12-23 |
 | V1 合併日期 | 2026-12-23 |
 | V1 分支 | `feature/v1-mobile-offline-stabilize`（PR #1，分支 commit `b43d122`） |
 | PR #1 合併 commit | `77d61756ee5739358eb98296c006296f9cb6ee6f` |
 | 正式網址 | <https://gamnia2002-maker.github.io/floating-solar-loss-sim/> |
 | GitHub Pages 來源 | `main` 分支根目錄 `/`（legacy build） |
 
+- 2026-12-23 經 Gary Chen 核准，將 PR #2（V2）合併至 `main`，並由 GitHub Pages 正式上線。合併 commit 為 `b389f29620e11242dfd5e8f4991cdf0d5ce2391f`，PR #2 的 pull request 保護網測試（run `51318888175`）通過。
 - 2026-12-23 經 Gary Chen 核准，將 PR #1（V1）合併至 `main`，並由 GitHub Pages 正式上線。
 - 同一 commit `b43d122` 的 pull request 檢查 12 項 Playwright 全過；push 觸發的檢查中，iPhone 390 與 375「拖曳抽屜不影響 3D 手勢、鏡頭與模擬進度」兩項在等待 `#skip` 後 `simPlaying` 變為 false 時逾時，根因與修正見上方「直接看結果」一節。
