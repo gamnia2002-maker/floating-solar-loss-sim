@@ -1,4 +1,4 @@
-import { blocks, inverters, trunks, station, PRICES, UNITS } from './plant.js';
+import { blocks, inverters, trunks, station, PRICES, UNITS, ISL, MODS } from './plant.js';
 import { Sim } from './sim.js';
 import { ASSETS, FEES, SETS, grade, assetSet, fixAssets, total, kwp, kwac, stringKw, cost } from './assets.js';
 import { INC, OBJ, shown, text, list, fixP } from './fields.js';
@@ -12,12 +12,28 @@ let A = fixAssets(store.get('fpv-assets', null)); { const old = store.get('fpv-p
 let sim = new Sim(clone(A)), view, playing = false, paused = false, speed = 2, skip = false, last = null, wait = 0, acc = 0, fc = 0, labelsOn = true, pending = null, base = null, simP = null, clockT = 0;
 const tip = t => $('tip').textContent = t, save = () => { store.set('fpv-prm', P); store.set('fpv-inc', cur); store.set('fpv-assets', A); };
 // ---- 版面 ----
-const mSheet = matchMedia('(max-width:820px) and (min-height:501px)'), mOne = matchMedia('(max-width:1179px)'); let snap = 'half';
-const snaps = () => { const h = $('app').clientHeight; return { peek: 76, half: Math.round(h * .48), full: h - 54 }; };
-function sheet(s) { snap = s; const h = snaps(), r = $('app').style; r.setProperty('--sh', h[s] + 'px'); r.setProperty('--stb', Math.min(h[s], h.half) - 14 + 'px'); }
-{ const g = $('grab'), next = () => sheet({ peek: 'half', half: 'full', full: 'peek' }[snap]); let d = null; g.onpointerdown = e => { d = { y: e.clientY, h: $('panel').clientHeight, now: 0 }; g.setPointerCapture(e.pointerId); $('panel').classList.add('drag'); }; g.onpointermove = e => { if (!d) return; const dy = d.y - e.clientY; if (!d.now && Math.abs(dy) < 5) return; d.now = Math.max(70, Math.min(snaps().full, d.h + dy)); $('app').style.setProperty('--sh', d.now + 'px'); }; const end = tap => { if (!d) return; const h = d.now, s = snaps(); d = null; $('panel').classList.remove('drag'); if (h) sheet(Object.keys(s).sort((a, b) => Math.abs(s[a] - h) - Math.abs(s[b] - h))[0]); else if (tap) next(); }; g.onpointerup = () => end(true); g.onpointercancel = () => end(false); g.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); next(); } }; }
+const mSheet = matchMedia('(max-width:820px) and (min-height:501px)'), mOne = matchMedia('(max-width:1179px)'); let snap = 'peek', slid = false;
+// 三段抽屜：高度寫在 index.html 的 data-snap 樣式，這裡只切換狀態，不碰模擬與鏡頭
+const snaps = () => { const a = $('app'), c = getComputedStyle(a), h = a.clientHeight, px = v => parseFloat(v) || 0; return { peek: 81 + px(c.paddingBottom), half: h * .48, full: h - 54 - px(c.paddingTop) }; };
+function sheet(s) { snap = s; $('panel').dataset.snap = $('app').dataset.snap = s; $('panel').style.height = ''; $('grab').setAttribute('aria-expanded', s !== 'peek'); $('grab').setAttribute('aria-label', { peek: '展開面板', half: '展開到最大', full: '收合面板' }[s]); }
+{
+  let d = null; const panel = $('panel');
+  const down = e => { slid = false; if (!mSheet.matches || !e.isPrimary || e.button) return; d = { id: e.pointerId, y: e.clientY, h: panel.clientHeight, now: 0, ly: e.clientY, lt: e.timeStamp, v: 0 }; if (e.currentTarget === $('grab')) $('grab').setPointerCapture(e.pointerId); };
+  const move = e => {
+    if (!d || e.pointerId !== d.id) return; if (!e.buttons) { d = null; return; } const dy = d.y - e.clientY; if (!d.now) { if (Math.abs(dy) < 6) return; slid = true; panel.classList.add('drag'); e.currentTarget.setPointerCapture(e.pointerId); }
+    const dt = e.timeStamp - d.lt; if (dt > 0) { d.v = (d.ly - e.clientY) / dt; d.ly = e.clientY; d.lt = e.timeStamp; } const s = snaps(); d.now = Math.max(s.peek, Math.min(s.full, d.h + dy)); panel.style.height = d.now + 'px';
+  };
+  const end = e => { // 快速甩動往該方向換一段，否則停在最近的一段
+    if (!d || e.pointerId !== d.id) return; const { now, v, lt } = d, s = snaps(), k = Object.keys(s); d = null; if (!now) return; panel.classList.remove('drag');
+    const flick = Math.abs(v) > .6 && e.timeStamp - lt < 80 ? v > 0 ? k.find(n => s[n] > now) : k.findLast(n => s[n] < now) : null; sheet(flick || k.sort((a, b) => Math.abs(s[a] - now) - Math.abs(s[b] - now))[0]);
+  };
+  for (const g of [$('grab'), $('tabs')]) { g.addEventListener('pointerdown', down); g.addEventListener('pointermove', move); g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end); }
+  $('grab').onclick = e => { if (slid && e.detail) return; sheet({ peek: 'half', half: 'full', full: 'peek' }[snap]); };
+  // 手勢隔離：面板內的觸控、滑鼠與滾輪事件都停在面板，不會傳到 3D 畫布
+  for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'mousedown', 'mousemove', 'mouseup', 'wheel', 'click', 'dblclick', 'contextmenu']) panel.addEventListener(t, e => e.stopPropagation(), { passive: true });
+}
 function tab(t, keep) { $('panel').dataset.t = t; for (const b of $('tabs').children) b.setAttribute('aria-selected', b.dataset.t === t); if (!keep) for (const p of document.querySelectorAll('.pane')) p.scrollTop = 0; if (t === 'res') requestAnimationFrame(draw); }
-$('tabs').onclick = e => { const t = e.target.dataset.t; if (!t) return; tab(t); if (snap === 'peek') sheet('half'); }; mSheet.onchange = () => sheet('half'); mOne.onchange = () => { if (!mOne.matches && $('panel').dataset.t === 'res') tab('inc'); draw(); }; addEventListener('resize', () => sheet(snap));
+$('tabs').onclick = e => { const t = e.target.dataset.t; if (!t || slid && e.detail) return; tab(t); if (snap === 'peek') sheet('half'); }; mOne.onchange = () => { if (!mOne.matches && $('panel').dataset.t === 'res') tab('inc'); draw(); };
 // ---- 事故條件 ----
 function hint() { tip(cur === 'look' ? '點任一設備看型號與規格。拖曳旋轉、捏合或滾輪縮放。' : `${INC[cur][0]}：點案場任一位置觸發事故。`); }
 function chips() { $('inc').innerHTML = Object.entries(INC).map(([k, v]) => `<button data-k="${k}" aria-pressed="${k === cur}">${v[0]}</button>`).join(''); $('desc').textContent = INC[cur][1]; }
@@ -126,7 +142,7 @@ function fire(T) {
   if (inc === 'impactInc') { let h = null; if (p.mode === 'drift') { const s = new Sim(clone(A)); s.start(inc, p, T); h = s.hitAt; } wait = p.mode === 'fall' || h ? view.drop(p, T, h) : .3; } else if (inc === 'lightningInc') { view.strike(T); wait = .12; } else if (inc === 'typhoonInc') wait = .6; else if (inc === 'hailInc') wait = 1.2;
   pending = () => { sim.start(inc, p, T); view.fireHold = 14; view.dirty(); result(); if (sim.done) finish(); };
 }
-function finish() { playing = skip = false; $('run').className = ''; if (['typhoonInc', 'lightningInc', 'mooringInc', 'hailInc'].includes(sim.inc)) { view.stormT = .12; view.rainOn = false; } view.dirty(); result(true); stale(); const c = cost(sim, sim.A); tip(sim.verdict || `PD ${big(c.t)}，連帶損失占 ${c.t ? Math.round(c.c / c.t * 100) : 0}%。點別處可再模擬。`); if (mOne.matches) tab('res'); if (mSheet.matches) sheet('half'); }
+function finish() { playing = skip = false; $('run').className = ''; if (['typhoonInc', 'lightningInc', 'mooringInc', 'hailInc'].includes(sim.inc)) { view.stormT = .12; view.rainOn = false; } view.dirty(); result(true); stale(); const c = cost(sim, sim.A); tip(sim.verdict || `PD ${big(c.t)}，連帶損失占 ${c.t ? Math.round(c.c / c.t * 100) : 0}%。點別處可再模擬。`); if (mOne.matches) tab('res'); if (mSheet.matches && snap === 'peek') sheet('half'); }
 function look(T) { view.mark(T); const a = A, d = { module: () => `${T.name}。${a.module.name}，與同單元其餘 23 片串聯，接到 ${inverters[blocks[T.id / 12 | 0].inv].name}。`, inverter: () => `${T.name}。${a.inv.name}，額定 ${a.inv.kw} kW，接 12 串共 288 片。`, acb: () => `${T.name}。${a.acb.name}，匯集該島 4 台 Inverter 的交流電。`, trunk: () => `${T.name}。${a.trunk.name}，長約 ${trunks[T.id].len} m，預留 ${a.trunk.slack} m 餘長。`, line: () => `${T.name}。${a.moor.name}，單組容量 ${a.moor.kn} kN，接到池底混凝土錨塊。`, station: () => `${T.name}。${a[T.id].name}，帶電部位離地 ${a[T.id].base} m。`, water: () => '開放水面。水深 4 m，中央水道供電纜與維修船通行。', bank: () => '堤岸。拋石護坡，堤頂高出水面 1.6 m，兼維修道路。' }[T.kind]; tip(d ? d() : T.name); }
 // ---- 按鈕 ----
 const rerun = () => { if (!last || playing) return; if (cur === 'look') pick(sim.inc || 'typhoonInc'); fire(last); }; $('again').onclick = $('again2').onclick = rerun;
@@ -135,11 +151,17 @@ $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ?
 const press = (b, v) => $(b).setAttribute('aria-pressed', v), xr = v => { view.xray = v; press('bx', v); };
 $('cams').onclick = e => { const v = e.target.dataset.v; if (v) { view.moved = 1; view.view(v); } }; $('bx').onclick = () => { xr(!view.xray); if (view.xray) view.view('under'); }; $('bl').onclick = () => { labelsOn = !labelsOn; press('bl', labelsOn); }; $('bm').onclick = () => { const v = $('bm').getAttribute('aria-pressed') !== 'true'; press('bm', v); view.setMark(v); };
 $('openm').onclick = () => $('dm').showModal(); $('mc').onclick = () => $('dm').close();
-chips(); form(); assets(); slist(); tab('inc'); sheet('half'); result(); cnote(); hint(); caps();
+// ---- 畫質：沒有選過時，手機用平衡、桌機用高畫質 ----
+const TIERS = ['high', 'balanced', 'low']; let tier = null; try { tier = localStorage.getItem('fpv-quality'); } catch { }
+if (!TIERS.includes(tier)) tier = Math.min(screen.width, innerWidth) < 820 || matchMedia('(pointer:coarse)').matches ? 'balanced' : 'high';
+const quality = t => { tier = t; for (const b of $('qual').children) b.setAttribute('aria-pressed', b.dataset.q === t); view?.setQuality(t); };
+$('qual').onclick = e => { const t = e.target.dataset.q; if (!t) return; quality(t); try { localStorage.setItem('fpv-quality', t); } catch { } };
+chips(); form(); assets(); slist(); tab('inc'); sheet('peek'); quality(tier); result(); cnote(); hint(); caps();
 // ---- 3D 與主迴圈 ----
 try {
-  await new Promise(r => setTimeout(r, 30)); const { View } = await import('./view.js'); const cv = $('cv'); view = new View(cv, Math.min(screen.width, innerWidth) < 820 || matchMedia('(pointer:coarse)').matches);
-  let W = 1, H = 1; const lab = view.labels.map(l => { const s = document.createElement('span'); s.textContent = l.t; $('lab').append(s); return s; }), size = () => { const r = $('stage').getBoundingClientRect(); W = Math.max(1, r.width); H = Math.max(1, r.height); view.size(W, H); if (!view.moved && !view.fly) view.view('all', 1); }; size(); view.view('all', 1); const ro = new ResizeObserver(size); ro.observe($('stage'));
+  await new Promise(r => setTimeout(r, 30)); const { View } = await import('./view.js'); const cv = $('cv'); view = new View(cv, tier);
+  let W = 1, H = 1; const lab = view.labels.map(l => { const s = document.createElement('span'); s.textContent = l.t; $('lab').append(s); return s; }), size = () => { const r = $('stage').getBoundingClientRect(), w0 = W; W = Math.max(1, r.width); H = Math.max(1, r.height); view.size(W, H); if (!view.moved && !view.fly && (!mSheet.matches || W !== w0)) view.view('all', 1); }; size(); view.view('all', 1); // 手機抽屜只改變高度，鏡頭維持原位
+  const ro = new ResizeObserver(() => { size(); if (view.fc) view.r.render(view.scene, view.cam); }); ro.observe($('stage'));
   let dn = null; const pts = new Set(); cv.addEventListener('pointerdown', e => { pts.add(e.pointerId); dn = pts.size > 1 ? null : [e.clientX, e.clientY, performance.now()]; }); addEventListener('pointercancel', e => pts.delete(e.pointerId)); addEventListener('pointerup', e => { pts.delete(e.pointerId); if (!dn || e.target !== cv) return; const far = Math.hypot(e.clientX - dn[0], e.clientY - dn[1]); if (far < 8 && performance.now() - dn[2] < 600) { const r = cv.getBoundingClientRect(), T = view.pick((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2, new Sim()); if (T) fire(T); } dn = null; });
   cv.addEventListener('keydown', e => { if (e.key === 'Enter') { const T = view.pick(0, 0, new Sim()); if (T) fire(T); } });
   let t0 = performance.now(); const v = view.tmp.clone();
@@ -149,5 +171,17 @@ try {
     view.labels.forEach((l, i) => { const s = lab[i]; v.copy(l.p); const d = v.distanceTo(view.cam.position); v.project(view.cam); const on = labelsOn && v.z < 1 && (!l.max || d < l.max) && (!l.x || view.xray) && Math.abs(v.x) < .97 && v.y < .8 && v.y > -.9; s.style.display = on ? '' : 'none'; if (on) s.style.transform = `translate(${((v.x + 1) * W / 2).toFixed(1)}px,${((1 - v.y) * H / 2 - 12).toFixed(1)}px) translate(-50%,-100%)`; });
   };
   const loop = n => { if (window.__stop) return; const dt = Math.min(.1, (n - t0) / 1000); t0 = n; if (!document.hidden) tick(dt); requestAnimationFrame(loop); };
-  window.__fpv = { get A() { return A; }, get sim() { return sim; }, get crv() { return crv; }, view, tick, fire, set: pick, P }; view.dirty(); $('boot').remove(); requestAnimationFrame(loop);
+  window.__fpv = { get A() { return A; }, get sim() { return sim; }, get crv() { return crv; }, view, tick, fire, set: pick, P };
+  // 唯讀診斷資訊，供自動化測試使用
+  Object.defineProperty(window, '__fpvDebug', { value: Object.freeze({
+    get quality() { return view.quality; }, get dpr() { return view.r.getPixelRatio(); }, get shadowMapSize() { return view.sun.shadow.map?.width ?? view.sun.shadow.mapSize.x; }, get particleScale() { return view.particleScale; },
+    get shadowsEnabled() { return view.r.shadowMap.enabled && view.sun.castShadow; }, get fireLightPresent() { return !!view.fl?.isPointLight && view.fl.parent === view.scene; }, get camPos() { return view.cam.position.toArray(); },
+    get simInc() { return sim.inc; }, get simPlaying() { return playing; }, get simDone() { return sim.done; }, islands: ISL.length, panels: MODS, incidents: Object.keys(INC).filter(k => k !== 'look').length,
+  }) }); view.dirty(); $('boot').remove(); requestAnimationFrame(loop);
 } catch (e) { console.error(e); $('boot').textContent = '這個裝置無法顯示 3D 畫面。請更新瀏覽器，或改用電腦開啟。'; }
+// ---- 離線展示：Service Worker 啟用且檔案都在快取裡，才顯示就緒 ----
+async function offline() {
+  if (!('serviceWorker' in navigator)) return; await navigator.serviceWorker.register('./sw.js').catch(() => { }); await navigator.serviceWorker.ready;
+  const hit = await Promise.all(['./', 'app.js', 'view.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js'].map(f => caches.match(f))); $('offline-badge').hidden = !hit.every(Boolean);
+}
+offline().catch(() => { });

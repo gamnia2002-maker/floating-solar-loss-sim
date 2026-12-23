@@ -2,7 +2,6 @@
 const W = 1240, H = 1754, MX = 92, F = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif', INK = '#10262b', SUB = '#4d6468', LINE = '#d5dedd', DIR = '#d8301c', CHN = '#f28a1c';
 const img = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 export async function pages(R) {
-  try { await Promise.all([400, 700].map(w => document.fonts.load(`${w} 24px "Noto Sans TC"`, '損失報告'))); } catch { }
   const out = []; let g, y; const font = (s, w = 400) => g.font = `${w} ${s}px ${F}`;
   const page = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.textBaseline = 'alphabetic'; out.push(c); y = 96; }, need = h => { if (y + h > H - 110) page(); };
   const wrap = (t, w) => { const L = []; let s = ''; for (const ch of String(t).match(/[A-Za-z0-9.,%/+\-]+|\s|[^\s]/g) || []) { if (g.measureText(s + ch).width > w && s) { if (/^[，。、；：）」]$/.test(ch)) { s += ch; continue; } L.push(s); s = ch.trim() ? ch : ''; } else s += ch; } if (s) L.push(s); return L; };
