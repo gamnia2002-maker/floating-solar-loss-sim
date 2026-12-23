@@ -22,7 +22,9 @@ python3 -m http.server 8000
 
 然後開啟 `http://localhost:8000`。要用 GitHub Pages 上線，到 Settings → Pages，選 Deploy from a branch、`main`、`/ (root)`。
 
-執行時會從 jsDelivr 載入 Three.js 0.170.0，並從 Google Fonts 載入字型，需要網路。
+Three.js 0.170.0 已放在 `vendor/`，執行時不連外部網路。第一次開啟後，標題旁出現「離線展示已就緒」，之後斷網也能開啟（需為 HTTPS 或 localhost）。更新檔案後要重新整理兩次才會看到新版。
+
+開發守則、畫質規格與測試方式見 [PROJECT_NOTES.md](PROJECT_NOTES.md)。
 
 ## 檔案
 
@@ -37,6 +39,9 @@ python3 -m http.server 8000
 | `curve.js` | 背景計算風速曲線 |
 | `view.js` | 3D 場景 |
 | `report.js` | PDF 報告 |
+| `sw.js` | 離線快取 |
+| `vendor/three/` | Three.js 本地檔案 |
+| `tests/` | 自動化測試 |
 
 ## 限制
 

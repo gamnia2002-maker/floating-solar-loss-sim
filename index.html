@@ -6,14 +6,15 @@
 <meta property="og:title" content="水上型太陽能損失模擬">
 <meta property="og:image" content="thumb.jpg">
 <meta name="claude:search" content="Interactive 3D model of a 2.53 MWp floating solar plant with four islands, HDPE floats, mooring lines, inverters, floating cables and an onshore PV station. Set asset models, specs and unit prices, pick one of eleven perils (typhoon, fire, impact, hail, earthquake, mooring, cable, lightning, station, theft, drawdown), tap any spot, compare two scenarios, draw a wind loss curve and save a PDF report. Realistic daylight scene, Traditional Chinese. 水上型太陽能 3D 損失模擬、浮動式光電案場。">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" href="data:,">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0f2327);--ink:light-dark(#10262b,#eaf1f0);--sub:light-dark(#4d6468,#a5babb);--line:light-dark(#d5dedd,#28434a);--soft:light-dark(#eef3f1,#18323a);--deep:light-dark(#0f3f46,#9fd6d3);--ondeep:light-dark(#fff,#0b2024);--hot:light-dark(#c8380c,#ff8a5c);--dir:#d8301c;--chn:#f28a1c;--off:#8096a3}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow:hidden}
+html,body{height:100%;margin:0;overscroll-behavior:none}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;overflow:hidden}
+:root{--sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px)}
 button,input,select,summary{font:inherit;color:inherit}
 button{cursor:pointer;touch-action:manipulation}
 :focus-visible{outline:3px solid var(--hot);outline-offset:2px}
@@ -26,16 +27,22 @@ h1,h2,h3,p{margin:0}
 #app{height:100%;display:grid;grid-template:auto minmax(0,1fr)/352px minmax(0,1fr) 384px}
 #stage{grid-area:1/2/3/3;position:relative;overflow:hidden;background:linear-gradient(#5d8fb8,#c4d9e2 45%,#3f6a68 46%,#24504f)}
 #cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
-#head{position:absolute;left:16px;top:12px;color:#fff;text-shadow:0 1px 10px #0b2a30b0;pointer-events:none;max-width:46%}
+#head{position:absolute;left:calc(16px + var(--sal));top:calc(12px + var(--sat));color:#fff;text-shadow:0 1px 10px #0b2a30b0;pointer-events:none;max-width:46%}
 #head h1{font-size:clamp(20px,2vw,28px);line-height:1.15;font-weight:700}
 #head p{font-size:14px;margin-top:4px}
+#offline-badge{display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;line-height:1.5;white-space:nowrap;opacity:.88}
+#offline-badge[hidden]{display:none}
+#offline-badge::before{content:"";width:7px;height:7px;border-radius:50%;background:#7fe0a3;flex:none}
 #boot{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:17px;text-align:center;padding:24px;pointer-events:none}
 #lab span{position:absolute;left:0;top:0;padding:1px 8px;font-size:13px;font-weight:500;border-radius:3px;background:#ffffffe8;color:#10262b;white-space:nowrap;pointer-events:none;will-change:transform}
 #lab span::after{content:"";position:absolute;left:50%;top:100%;height:9px;border-left:1.5px solid #ffffffe8}
-#cams{position:absolute;right:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:min(54%,430px)}
+#cams{position:absolute;right:12px;top:calc(12px + var(--sat));display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:min(54%,430px)}
 .g{min-height:40px;padding:0 12px;border:0;border-radius:6px;background:#0f3f46d9;color:#fff;font-size:14px;font-weight:500}
 .g[aria-pressed=true]{background:#fff;color:#0f3f46}
-#hud{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:8px 10px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;pointer-events:none}
+#qual{display:flex;background:#0f3f46d9;border-radius:6px}
+#qual .g{padding:0 9px;font-size:13px;background:none}
+#qual .g[aria-pressed=true]{background:#fff}
+#hud{position:absolute;left:calc(12px + var(--sal));right:12px;bottom:calc(12px + var(--sab));display:flex;gap:8px 10px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;pointer-events:none}
 #tip{background:#0f3f46e6;color:#fff;border-radius:8px;padding:9px 14px;font-size:15px;max-width:min(100%,520px)}
 #run{display:none;gap:6px;pointer-events:auto}
 #run.on{display:flex}
@@ -48,10 +55,11 @@ h1,h2,h3,p{margin:0}
   <canvas id="cv" tabindex="0" aria-label="水上型太陽能案場 3D 模型，點任一位置觸發事故"></canvas>
   <div id="lab" aria-hidden="true"></div>
   <div id="boot">正在建立 4,608 片模組的案場…</div>
-  <header id="head"><h1>水上型太陽能損失模擬</h1><p id="cap">4 座浮島、4,608 片、2.53 MWp</p></header>
+  <header id="head"><h1>水上型太陽能損失模擬</h1><p id="cap">4 座浮島、4,608 片、2.53 MWp</p><span id="offline-badge" role="status" hidden>離線展示已就緒</span></header>
   <div id="cams">
     <button class="g" data-v="all">全景</button><button class="g" data-v="top">俯視</button><button class="g" data-v="near">浮台</button><button class="g" data-v="inv">Inverter</button><button class="g" data-v="sta">PV Station</button>
     <button class="g" id="bx" aria-pressed="false">水下錨定</button><button class="g" id="bl" aria-pressed="true">名稱</button><button class="g" id="bm" aria-pressed="true">損壞標色</button>
+    <div id="qual" role="group" aria-label="畫質"><button class="g" data-q="high" aria-pressed="false">高畫質</button><button class="g" data-q="balanced" aria-pressed="false">平衡</button><button class="g" data-q="low" aria-pressed="false">省電</button></div>
   </div>
   <div id="hud">
     <div style="display:grid;gap:7px;justify-items:start;min-width:0"><div id="key"><span><i style="background:var(--dir)"></i>直接損失</span><span><i style="background:var(--chn)"></i>連帶損失</span><span><i style="background:var(--off)"></i>完好但停機</span></div><div id="tip" role="status"></div></div>
@@ -65,7 +73,7 @@ h1,h2,h3,p{margin:0}
 #tabs button{min-height:48px;border:0;background:none;border-bottom:3px solid transparent;font-weight:500;color:var(--sub);padding:0}
 #tabs button[aria-selected=true]{color:var(--ink);border-color:var(--hot)}
 #t-res{display:none}
-.pane{overflow-y:auto;overscroll-behavior:contain;background:var(--bg);padding:16px 18px 28px}
+.pane{overflow-y:auto;overscroll-behavior:contain;background:var(--bg);padding:16px calc(18px + var(--sar)) calc(28px + var(--sab)) 18px}
 #p-inc,#p-ast,#p-scn{grid-area:2/1;border-right:1px solid var(--line)}
 #res{grid-area:1/3/3/4;border-left:1px solid var(--line)}
 #panel[data-t=res] #p-inc{display:block}
@@ -133,10 +141,10 @@ td+td,th+th{text-align:right;padding-left:10px;white-space:nowrap}
 #chart{position:relative;margin-top:8px}#chart svg{display:block;width:100%;height:230px;touch-action:pan-y;overflow:visible}
 #chart text{font-size:13px;fill:var(--sub)}
 #ct{position:absolute;top:0;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.45;border-radius:6px;padding:6px 10px;white-space:nowrap}
-dialog{border:0;border-radius:12px;background:var(--bg);color:var(--ink);width:min(680px,calc(100vw - 24px));max-height:88vh;max-height:88dvh;padding:20px;overflow-y:auto}
+dialog{border:0;border-radius:12px;background:var(--bg);color:var(--ink);width:min(680px,calc(100vw - 24px - var(--sal) - var(--sar)));max-height:88vh;max-height:88dvh;padding:20px;overflow-y:auto}
 dialog::backdrop{background:#0b2a30a8}
 dialog h3{font-size:16px;margin:16px 0 4px}dialog p,dialog li{font-size:15px}dialog ul{margin:4px 0;padding-left:20px}
-#dr{width:min(900px,calc(100vw - 24px))}
+#dr{width:min(900px,calc(100vw - 24px - var(--sal) - var(--sar)))}
 #rp{overflow-x:auto;margin-top:12px}#rp img{display:block;width:100%;min-width:600px;border:1px solid var(--line);margin-bottom:12px}
 .bar{position:sticky;top:-20px;margin:-20px -20px 0;padding:14px 20px;background:var(--bg);border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bar h2{margin-right:auto}
 a{color:var(--hot)}
@@ -148,27 +156,34 @@ a{color:var(--hot)}
  #p-inc,#p-ast,#p-scn,#res{grid-area:2/2;border:0;border-left:1px solid var(--line)}
  #panel[data-t=res] #p-inc,#panel:not([data-t=res]) #res{display:none}
 }
-@media(max-width:1179px) and (max-height:500px){#app{grid-template-columns:minmax(0,1fr) 330px}#head p,#key{display:none!important}#cams{top:44px;left:0;right:0;max-width:none;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:2px 12px}#cams .g{flex:none}#tip{font-size:14px;padding:6px 10px}}
-/* 直立手機與窄視窗：底部抽屜 */
+@media(max-width:1179px) and (max-height:500px){#app{grid-template-columns:minmax(0,1fr) calc(330px + var(--sar))}#head{display:flex;align-items:center;gap:14px;max-width:none}#offline-badge{margin:0}#head p,#key{display:none!important}#tabs{padding-right:var(--sar)}#cams{top:calc(44px + var(--sat));left:0;right:0;max-width:none;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:2px 12px 2px calc(12px + var(--sal))}#cams .g,#qual{flex:none}#qual{order:-1}#tip{font-size:14px;padding:6px 10px}}
+/* 直立手機與窄視窗：三段底部抽屜。高度由 data-snap 決定，app.js 的 snaps() 使用同一組數值。
+   #app 的 padding 不影響絕對定位的子元素，只讓 app.js 讀得到安全區尺寸 */
 @media(max-width:820px) and (min-height:501px){
- #app{display:block;position:relative;overflow:hidden}
- #stage{position:absolute;inset:0 0 var(--stb,46%) 0}
- #panel{position:absolute;left:0;right:0;bottom:0;height:var(--sh,48%);display:flex;flex-direction:column;background:var(--bg);border-radius:14px 14px 0 0;box-shadow:0 -4px 22px #0b2a3040;transition:height .22s ease-out;overflow:hidden}
+ #app{--peek:calc(81px + var(--sab));--half:48%;display:block;position:relative;overflow:hidden;padding:var(--sat) 0 var(--sab)}
+ #stage{position:absolute;inset:0 0 calc(var(--peek) - 14px) 0}
+ #app:is([data-snap=half],[data-snap=full]) #stage{bottom:calc(var(--half) - 14px)}
+ #panel{position:absolute;left:0;right:0;bottom:0;height:var(--peek);display:flex;flex-direction:column;background:var(--bg);border-radius:14px 14px 0 0;box-shadow:0 -4px 22px #0b2a3040;transition:height .22s ease-out;overflow:hidden}
+ #panel[data-snap=half]{height:var(--half)}
+ #panel[data-snap=full]{height:calc(100% - 54px - var(--sat))}
  #panel.drag{transition:none}
- #grab{display:block;flex:none;height:26px;border:0;background:none;touch-action:none;position:relative;width:100%}
- #grab::after{content:"";position:absolute;left:50%;top:10px;width:44px;height:5px;margin-left:-22px;border-radius:3px;background:var(--off)}
- #tabs{flex:none;border:0;border-bottom:1px solid var(--line)}
- .pane{flex:1;border:0!important;padding:14px 16px 28px}
- #inc{display:flex;overflow-x:auto;margin:0 -16px;padding:2px 16px 6px;scrollbar-width:none}
+ #panel[data-snap=peek]:not(.drag) .pane{visibility:hidden;transition:visibility 0s .22s}
+ #grab{display:block;flex:none;height:32px;border:0;background:none;touch-action:none;position:relative;width:100%}
+ #grab::after{content:"";position:absolute;left:50%;top:13px;width:44px;height:5px;margin-left:-22px;border-radius:3px;background:var(--off)}
+ #grab:focus-visible,#tabs button:focus-visible{outline-offset:-3px}
+ #tabs{flex:none;height:49px;border:0;border-bottom:1px solid var(--line);touch-action:none}
+ #tabs button{touch-action:none}
+ .pane{flex:1;border:0!important;padding:14px 16px calc(28px + var(--sab));touch-action:pan-x pan-y}
+ #inc{display:flex;overflow-x:auto;overscroll-behavior-x:contain;margin:0 -16px;padding:2px 16px 6px;scrollbar-width:none}
  #inc button{flex:none;min-width:84px;padding:4px 12px}
- #head{left:14px;top:10px;max-width:calc(100% - 28px)}#head p{display:none}
- #cams{left:0;right:0;top:42px;max-width:none;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:2px 12px;scrollbar-width:none}
- #cams .g{flex:none;min-height:44px}#run .g{min-height:44px}#tip{font-size:14px;padding:7px 11px}
+ #head{left:14px;right:14px;top:calc(10px + var(--sat));max-width:none;display:flex;align-items:center;justify-content:space-between;gap:10px}#head p{display:none}#offline-badge{margin:0}
+ #cams{left:0;right:0;top:calc(42px + var(--sat));max-width:none;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:2px 12px;scrollbar-width:none}
+ #cams .g{flex:none;min-height:44px}#qual{flex:none;order:-1}#qual .g{padding:0 11px}#run .g{min-height:44px}#tip{font-size:14px;padding:7px 11px}
  #hud{left:10px;right:10px;bottom:22px}
 }
 </style>
-<aside id="panel" data-t="inc" aria-label="設定與損失結果">
-  <button id="grab" aria-label="調整面板高度"></button>
+<aside id="panel" data-t="inc" data-snap="peek" aria-label="設定與損失結果">
+  <button id="grab" aria-label="展開面板" aria-expanded="false"></button>
   <div id="tabs" role="tablist"><button role="tab" id="t-inc" data-t="inc">事故</button><button role="tab" id="t-ast" data-t="ast">資產</button><button role="tab" id="t-scn" data-t="scn">情境</button><button role="tab" id="t-res" data-t="res">結果</button></div>
   <section class="pane" id="p-inc" role="tabpanel" aria-labelledby="t-inc">
     <div id="inc" role="group" aria-label="事故種類"></div>
@@ -227,7 +242,7 @@ a{color:var(--hot)}
 <h3>參考案例</h3><p>連鎖順序參考日本山倉水上電站 2019 年事故的<a href="https://www.meti.go.jp/shingikai/sankoshin/hoan_shohi/denryoku_anzen/newenergy_hatsuden_wg/pdf/022_04_01.pdf">調查報告</a>：繫固與連接件先後失效、浮島分裂漂移，之後直流短路起火。</p>
 <h3>限制</h3><p>內建型號為通用等級，不代表特定品牌。容量與門檻為工程假設值，時間經過壓縮，結果適合說明與情境比較。實際案件仍須以結構計算、風洞或 CFD、現場查勘與公證報告為準。</p>
 <div class="row"><button class="b" id="mc">關閉</button></div></dialog>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/addons/"}}</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,27 @@
+{
+  "name": "floating-solar-loss-sim",
+  "version": "1.0.0",
+  "description": "互動式 3D 水上型太陽能案場。選一種事故、點案場任一位置，就會算出直接損失、連帶損失、事故時間軸與 PD 金額。",
+  "main": "app.js",
+  "scripts": {
+    "test": "vitest run",
+    "test:e2e": "playwright test --workers=1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gamnia2002-maker/floating-solar-loss-sim.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/gamnia2002-maker/floating-solar-loss-sim/issues"
+  },
+  "homepage": "https://github.com/gamnia2002-maker/floating-solar-loss-sim#readme",
+  "private": "true",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "vitest": "^5.1.2"
+  }
+}

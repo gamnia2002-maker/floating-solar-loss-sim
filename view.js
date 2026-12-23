@@ -9,6 +9,15 @@ const U = { t: { value: 0 }, storm: { value: 0 }, xray: { value: 0 }, amp: { val
 const WV = [[.11, .07, .9, .5], [-.05, .16, 1.3, .3], [.19, -.11, 1.7, .2]];
 export const wave = (x, z, t, a) => { let y = 0; for (const [k, l, w, m] of WV) y += Math.sin(x * k + z * l + t * w) * m; return y * a; };
 
+// 畫質三段：只調整解析度、陰影貼圖尺寸與火焰煙霧的粒子數。
+// 波浪、彈簧連動、火光 PointLight、46 m 墜落、颱風斜雨與真實陰影在任何檔位都不可關閉
+// bias 與 normalBias 隨貼圖解析度放大，避免低解析度陰影出現條紋
+export const QUALITY = {
+  high: { dpr: 2, shadow: 2048, particles: 1, bias: -.0006, normalBias: .05 },
+  balanced: { dpr: 1.5, shadow: 1024, particles: .75, bias: -.0008, normalBias: .12 },
+  low: { dpr: 1, shadow: 512, particles: .4, bias: -.0012, normalBias: .25 },
+};
+
 // ---- 幾何小工具 ----
 function loft(rings) { // rings: [寬, 深, y, 切角]
   const P = [], N = 8, pt = ([w, d, y, c], i) => { const a = w / 2, b = d / 2; return [[a - c, b], [a, b - c], [a, -b + c], [a - c, -b], [-a + c, -b], [-a, -b + c], [-a, b - c], [-a + c, b]][i].concat(y); };
@@ -80,14 +89,19 @@ const NOISE = `float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32
 vec3 skyc(vec3 d,float storm){ float y=max(d.y,0.); vec3 c=mix(vec3(.74,.84,.90),vec3(.20,.43,.70),pow(y,.52)); vec3 s=mix(vec3(.46,.50,.52),vec3(.20,.24,.28),pow(y,.6)); return mix(c,s,storm); }`;
 
 export class View {
-  constructor(canvasEl, small) {
-    this.small = small; const r = this.r = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(devicePixelRatio || 1, small ? 1.75 : 2)); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = .92; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false;
+  constructor(canvasEl, quality) {
+    const r = this.r = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: true, powerPreference: 'high-performance' });
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = .92; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false;
     this.scene = new THREE.Scene(); this.scene.fog = new THREE.Fog(0xc4d6df, 320, 1700); this.cam = new THREE.PerspectiveCamera(38, 1, 1, 4000);
     this.ctl = new OrbitControls(this.cam, canvasEl); Object.assign(this.ctl, { enableDamping: true, dampingFactor: .09, minDistance: 9, maxDistance: 620, maxPolarAngle: 1.52, zoomSpeed: 1.1, screenSpacePanning: false }); this.ctl.addEventListener('start', () => { this.fly = null; this.moved = 1; });
     this.blkData = new Float32Array(BLOCKS * 8); this.blkTex = new THREE.DataTexture(this.blkData, BLOCKS, 2, THREE.RGBAFormat, THREE.FloatType); this.blkTex.needsUpdate = true; U.blk.value = this.blkTex; U.crack.value = tex(crackTex(), 0, false); U.crack.value.wrapS = U.crack.value.wrapT = THREE.RepeatWrapping;
     this.stormT = 0; this.picks = []; this.labels = []; this.Q = new THREE.Quaternion(); this.tmp = new V3();
-    this.sky(); this.light(); this.ground(); this.water(); this.arrays(); this.moor(); this.cable(); this.shore(); this.fx(); this.view('all', 1);
+    this.sky(); this.light(); this.ground(); this.water(); this.arrays(); this.moor(); this.cable(); this.shore(); this.fx(); this.setQuality(quality); this.view('all', 1);
+  }
+  // 即時切換畫質：不碰模擬狀態與鏡頭
+  setQuality(tier) {
+    const k = QUALITY[tier] ? tier : 'high', q = QUALITY[k], s = this.sun.shadow; this.quality = k; this.particleScale = q.particles; this.r.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, q.dpr)); this.pointScale();
+    s.mapSize.set(q.shadow, q.shadow); s.bias = q.bias; s.normalBias = q.normalBias; if (s.map) { s.map.dispose(); s.map = null; } this.r.shadowMap.enabled = true; this.r.shadowMap.needsUpdate = true; this.dirty(); // 丟棄舊貼圖，下一幀以新尺寸重建
   }
   add(g, m, s = 1) { const o = new THREE.Mesh(g, m); if (s) o.castShadow = o.receiveShadow = true; this.scene.add(o); return o; }
   sky() {
@@ -100,7 +114,7 @@ export class View {
     const s = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), m); s.frustumCulled = false; s.renderOrder = -10; const es = new THREE.Scene(); m.toneMapped = false; es.add(s); const pm = new THREE.PMREMGenerator(this.r); this.scene.environment = pm.fromScene(es, 0, .1, 10).texture; m.toneMapped = true; this.scene.add(s);
   }
   light() {
-    const s = this.sun = new THREE.DirectionalLight(0xfff1dc, 3.1); s.position.copy(U.sun.value).multiplyScalar(260); s.castShadow = true; const c = s.shadow.camera; c.left = -128; c.right = 128; c.top = 128; c.bottom = -128; c.near = 60; c.far = 520; const q = this.small ? 2048 : 4096; s.shadow.mapSize.set(q, q); s.shadow.bias = -.0006; s.shadow.normalBias = .05; this.scene.add(s, s.target); this.hemi = new THREE.HemisphereLight(0xcfe4f2, 0x5d6a55, .3); this.scene.add(this.hemi);
+    const s = this.sun = new THREE.DirectionalLight(0xfff1dc, 3.1); s.position.copy(U.sun.value).multiplyScalar(260); s.castShadow = true; const c = s.shadow.camera; c.left = -128; c.right = 128; c.top = 128; c.bottom = -128; c.near = 60; c.far = 520; this.scene.add(s, s.target); this.hemi = new THREE.HemisphereLight(0xcfe4f2, 0x5d6a55, .3); this.scene.add(this.hemi);
     this.fl = new THREE.PointLight(0xff7a1e, 0, 60, 1.6); this.scene.add(this.fl);
   }
   outline(o) { const { hx, hz, r } = POND, R2 = Math.max(.5, r + o), P = []; [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]].forEach(([sx, sz, q]) => { for (let i = 0; i <= 14; i++) { const a = (q + i / 14) * Math.PI / 2; P.push([sx * (hx - r) + Math.cos(a) * R2, sz * (hz - r) + Math.sin(a) * R2]); } }); return P; }
@@ -205,7 +219,7 @@ export class View {
   }
   fx() {
     const mk = (n, add) => { const g = new THREE.BufferGeometry(), P = new Float32Array(n * 3).fill(-999), K = new Float32Array(n * 4); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('k', new THREE.BufferAttribute(K, 4)); const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { h: { value: 600 } }, vertexShader: 'attribute vec4 k; varying vec4 v; uniform float h; void main(){ v=k; vec4 p=modelViewMatrix*vec4(position,1.); gl_PointSize=clamp(k.x*h/-p.z,0.,420.); gl_Position=projectionMatrix*p; }', fragmentShader: add ? 'varying vec4 v; void main(){ vec2 c=gl_PointCoord-.5; float d=1.-smoothstep(.0,.5,length(c*vec2(1.25,1.))); vec3 f=mix(vec3(1.,.16,.02),vec3(1.,.78,.32),d*v.z); gl_FragColor=vec4(f*d*v.y*1.5,d*v.y); }' : 'varying vec4 v; void main(){ vec2 c=gl_PointCoord-.5; float d=1.-smoothstep(.05,.5,length(c)); gl_FragColor=vec4(vec3(v.z),d*d*v.y); }' }); const o = new THREE.Points(g, m); o.frustumCulled = false; o.renderOrder = add ? 6 : 5; this.scene.add(o); return { o, P, K, n, L: Array.from({ length: n }, () => ({ a: 1, l: 1 })), i: 0 }; };
-    this.pf = mk(this.small ? 700 : 1300, true); this.ps = mk(this.small ? 500 : 900, false);
+    this.pf = mk(1300, true); this.ps = mk(900, false);
     const n = 1400, rp = new Float32Array(n * 6); for (let i = 0; i < n; i++) { const x = (R() - .5), y = R(), z = (R() - .5); rp.set([x, y, z, x, y, z], i * 6); } const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(rp, 3)); const id = new Float32Array(n * 2); for (let i = 0; i < n; i++) id[i * 2 + 1] = 1; rg.setAttribute('e', new THREE.BufferAttribute(id, 1));
     this.rain = new THREE.LineSegments(rg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { t: U.t, a: { value: 0 }, wind: U.wind, c: { value: new V3() }, s: { value: 100 } }, vertexShader: 'attribute float e; uniform float t,s; uniform vec2 wind; uniform vec3 c; void main(){ vec3 v=vec3(wind.x*.55,-1.,wind.y*.55); vec3 p=position; p.y=fract(p.y-t*.9); p.xz=fract(p.xz+.5+v.xz*(1.-p.y))-.5; p*=vec3(s,s*.6,s); p+=c-vec3(0.,s*.12,0.); p-=v*e*s*.02; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }', fragmentShader: 'uniform float a; void main(){ gl_FragColor=vec4(.86,.9,.93,a); }' })); this.rain.frustumCulled = false; this.rain.visible = false; this.rain.renderOrder = 7; this.scene.add(this.rain);
     const mk2 = new THREE.MeshBasicMaterial({ color: 0xff4b14, transparent: true, opacity: .95, depthTest: false }); this.aim = new THREE.Group(); const r1 = new THREE.Mesh(new THREE.RingGeometry(.86, 1, 48).rotateX(-Math.PI / 2), mk2), r2 = new THREE.Mesh(new THREE.RingGeometry(.0, .12, 20).rotateX(-Math.PI / 2), mk2); this.aim.add(r1, r2); this.aim.visible = false; this.aim.renderOrder = 9; r1.renderOrder = r2.renderOrder = 9; this.scene.add(this.aim);
@@ -215,7 +229,8 @@ export class View {
   view(k, now) {
     const a = this.cam.aspect || 1.5, f = a < 1 ? 1.86 / Math.max(a, .55) * .74 : a < 1.4 ? 1.34 : 1; const V = { all: [[104 * f, 84 * f, 196 * f], [2, 0, 12]], top: [[0, 330 * f, 1], [0, 0, 0]], near: [[-34, 12, 92], [-52, 0, 52]], inv: [[9, 7, 58], [-8.5, 1, 44]], sta: [[52, 17, 134], [33, 2, 106]], under: [[-22, 14, 104], [-34, -3, 72]] }[k]; this.fly = { p: new V3(...V[0]), t: new V3(...V[1]), p0: this.cam.position.clone(), t0: this.ctl.target.clone(), u: 0 }; if (now) { this.cam.position.copy(this.fly.p); this.ctl.target.copy(this.fly.t); this.fly = null; this.ctl.update(); }
   }
-  size(w, h) { this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.pf.o.material.uniforms.h.value = this.ps.o.material.uniforms.h.value = h * this.r.getPixelRatio() * 1.4; }
+  size(w, h) { this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.pointScale(); }
+  pointScale() { this.pf.o.material.uniforms.h.value = this.ps.o.material.uniforms.h.value = this.r.domElement.height * 1.4; }
   // ---- 點選 ----
   pick(px, py, sim) {
     const rc = this.rc || (this.rc = new THREE.Raycaster()); rc.setFromCamera(new THREE.Vector2(px, py), this.cam); const hit = rc.intersectObjects(this.picks, false)[0]; if (hit) { const s = hit.object.userData.sel; return { ...s, x: station[s.id].x, y: GY + 2, z: station[s.id].z }; }
@@ -233,7 +248,7 @@ export class View {
     const o = this.obj = this.add(g, this.vcMat); const y1 = T.kind === 'station' ? 5 : T.kind === 'bank' ? GY + .4 : T.kind === 'water' ? -1.2 : .85; if (P.mode === 'fall') this.objA = { f: u => { o.position.set(T.x, y1 + 46 * (1 - u * u), T.z); o.rotation.set((1 - u) * 2, .5, (1 - u) * 1.5); }, d: .85, t: 0 }; else { const h = hit, off = k === 'barge' ? 3.9 : k === 'boat' ? 2.4 : .4; this.objA = { f: u => { const d = 24 * (1 - u) + off; o.position.set(h.px + h.nx * d, k === 'log' ? 0 : .1, h.pz + h.nz * d); o.rotation.y = h.nx ? Math.PI / 2 : 0; if (k === 'log') o.rotation.y += Math.PI * 0; }, d: 2, t: 0 }; } this.objA.f(0); return this.objA.d;
   }
   strike(T) { const c = [], y0 = 150; let x = T.x + 24, z = T.z - 18; for (let i = 0; i <= 16; i++) { const u = i / 16; c.push(new V3(x + (T.x - x) * u + (i % 16 ? (R() - .5) * 9 : 0), y0 + ((T.y || 0) - y0) * u, z + (T.z - z) * u + (i % 16 ? (R() - .5) * 9 : 0))); } const cp = new THREE.CurvePath(); for (let i = 0; i < 16; i++) cp.add(new THREE.LineCurve3(c[i], c[i + 1])); this.bolt.geometry.dispose(); this.bolt.geometry = new THREE.TubeGeometry(cp, 64, .28, 5); this.boltT = .75; }
-  emit(p, x, y, z, o) { const i = p.i = (p.i + 1) % p.n; Object.assign(p.L[i], { x, y, z, a: 0 }, o); }
+  emit(p, x, y, z, o) { if (this.particleScale < 1 && Math.random() >= this.particleScale) return; const i = p.i = (p.i + 1) % p.n; Object.assign(p.L[i], { x, y, z, a: 0 }, o); }
   parts(p, dt, wx, wz, fire) { const { P, K, L } = p; for (let i = 0; i < p.n; i++) { const q = L[i]; if (q.a >= q.l) { P[i * 3 + 1] = -999; K[i * 4 + 1] = 0; continue; } q.a += dt; const u = q.a / q.l; q.y += q.v * dt; const h = Math.min(1, u * 2 + .2); q.x += wx * h * dt; q.z += wz * h * dt; P[i * 3] = q.x; P[i * 3 + 1] = q.y; P[i * 3 + 2] = q.z; K[i * 4] = q.s * (fire ? 1 - u * .6 : 1 + u * 4.5); K[i * 4 + 1] = fire ? (1 - u) * .8 : Math.min(1, u * 6) * (1 - u) * q.o; K[i * 4 + 2] = fire ? 1 - u : q.g; } p.o.geometry.attributes.position.needsUpdate = p.o.geometry.attributes.k.needsUpdate = true; }
   // ---- 狀態同步 ----
   dirty() { this.need = 1; }
@@ -273,7 +288,7 @@ export class View {
     if (this.fly) { const F = this.fly; F.u = Math.min(1, F.u + dt / 1.1); const e = F.u * F.u * (3 - 2 * F.u); this.cam.position.lerpVectors(F.p0, F.p, e); this.ctl.target.lerpVectors(F.t0, F.t, e); if (F.u >= 1) this.fly = null; } const g = this.ctl.target; g.x = Math.max(-170, Math.min(170, g.x)); g.z = Math.max(-150, Math.min(170, g.z)); g.y = Math.max(-3, Math.min(12, g.y)); this.ctl.update(); if (this.cam.position.y < 2.4) this.cam.position.y = 2.4;
     this.sync(sim, t); this.fc = (this.fc || 0) + 1; if (this.need || moving && this.fc % 4 === 0) { this.states(sim); this.loose_(sim); this.r.shadowMap.needsUpdate = true; } this.lines_(sim); if (this.need || moving || this.fc % 10 === 0) this.cables_(sim); this.flood.visible = sim.level > GY + .32; this.wat.visible = !this.flood.visible; this.need = 0; this.boat.position.y = wave(this.boat.position.x, this.boat.position.z, t, U.amp.value) + sim.level; 
     // 火與煙
-    const [wx, wz] = sim.dir, V = sim.phase === 'fire' ? sim.fV : 4, src = []; if (sim.phase === 'fire' && !sim.done) for (const m of sim.active) { const [lx, lz] = modLocal(m % 12); src.push([m / 12 | 0, lx, lz]); } let cx = 0, cz = 0, cn = 0; const em = Math.min(this.small ? 9 : 16, src.length * .7 + (src.length ? 1 : 0)); for (let i = 0; i < em; i++) { const q = src[Math.random() * src.length | 0], p = this.bpos(q[0], q[1] + (Math.random() - .5) * 1.8, .5, q[2] + (Math.random() - .5)); cx += p.x; cz += p.z; cn++; this.emit(this.pf, p.x, p.y, p.z, { l: .5 + Math.random() * .5, v: 2 + Math.random() * 2.5, s: 1.5 + Math.random() * 1.2 }); if (i % 2 === 0) this.emit(this.ps, p.x, p.y + 1.6, p.z, { l: 4 + Math.random() * 3, v: 2.1 + Math.random() * 1.4, s: 2.2, o: .62, g: .06 + Math.random() * .08 }); }
+    const [wx, wz] = sim.dir, V = sim.phase === 'fire' ? sim.fV : 4, src = []; if (sim.phase === 'fire' && !sim.done) for (const m of sim.active) { const [lx, lz] = modLocal(m % 12); src.push([m / 12 | 0, lx, lz]); } let cx = 0, cz = 0, cn = 0; const em = Math.min(16, src.length * .7 + (src.length ? 1 : 0)); for (let i = 0; i < em; i++) { const q = src[Math.random() * src.length | 0], p = this.bpos(q[0], q[1] + (Math.random() - .5) * 1.8, .5, q[2] + (Math.random() - .5)); cx += p.x; cz += p.z; cn++; this.emit(this.pf, p.x, p.y, p.z, { l: .5 + Math.random() * .5, v: 2 + Math.random() * 2.5, s: 1.5 + Math.random() * 1.2 }); if (i % 2 === 0) this.emit(this.ps, p.x, p.y + 1.6, p.z, { l: 4 + Math.random() * 3, v: 2.1 + Math.random() * 1.4, s: 2.2, o: .62, g: .06 + Math.random() * .08 }); }
     const spot = (x, y, z, r, big) => { this.emit(this.pf, x + (Math.random() - .5) * r, y, z + (Math.random() - .5) * r, { l: .6 + Math.random() * .6, v: 2.5 + Math.random() * 3, s: big }); if (Math.random() < .35) this.emit(this.ps, x + (Math.random() - .5) * r, y + 2, z, { l: 5 + Math.random() * 3, v: 3, s: 2.6, o: .62, g: .06 }); cx += x; cz += z; cn++; }; if (this.fireHold > 0) { this.fireHold -= dt; for (const k in sim.stFire) { const s = station[k]; for (let i = 0; i < 2; i++) spot(s.x, GY + 2.4, s.z, 2.6, 2.6); } sim.trunk.forEach((T, i) => { if (T.burn && this.cab[i].cut) { const p = this.cab[i].cut; spot(p.x, .4, p.z + (Math.random() - .5) * 9, 1, 1.3); } }); }
     this.fl.intensity = cn ? 260 + Math.random() * 120 : 0; if (cn) this.fl.position.set(cx / cn, 4, cz / cn); this.parts(this.pf, dt, wx * V * .35, wz * V * .35, 1); this.parts(this.ps, dt, wx * (V * .8 + .6), wz * (V * .8 + .6), 0);
     if (this.aim.visible) { this.aimT += dt; const s = Math.max(1, this.cam.position.distanceTo(this.aim.position) * .02) * (1 + .5 * Math.exp(-this.aimT * 5) + .06 * Math.sin(t * 4)); this.aim.scale.setScalar(s); }
