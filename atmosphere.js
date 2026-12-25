@@ -100,10 +100,10 @@ export class Atmosphere {
   // U 是與 view.js 共用的 uniform：sun 與 flash。pmrem 可由測試注入
   constructor(renderer, scene, U, pmrem = new THREE.PMREMGenerator(renderer)) {
     this.renderer = renderer; this.scene = scene; this.pmrem = pmrem; this.receivers = [];
-    this.pmremRebuilds = 0; this.pmremDisposals = 0; this.env = null; this.envKey = ''; this.builtAt = 0;
+    this.reach = 1; this.pmremRebuilds = 0; this.pmremDisposals = 0; this.env = null; this.envKey = ''; this.builtAt = 0;
     this.mode = DEFAULT_MOOD; this.key = `${DEFAULT_MOOD}:1`; this.goal = MOODS[DEFAULT_MOOD]; this.s = copyMood(this.goal); this.gap = 0; this.age = 0; this.clock = 0; this.next = null; this.glow = 0;
     const s = this.s; this.uniforms = {
-      uSun: U.sun, flash: U.flash, uZenith: { value: s.zenith }, uHorizon: { value: s.horizon }, uSunCol: { value: s.sun }, uLit: { value: s.lit }, uDark: { value: s.dark }, uGround: { value: s.ground }, uDeep: { value: s.deep }, uFog: { value: s.fog },
+      uSun: U.sun, flash: U.flash, uZenith: { value: s.zenith }, uHorizon: { value: s.horizon }, uSunCol: { value: s.sun }, uLit: { value: s.lit }, uDark: { value: s.dark }, uGround: { value: s.ground }, uDeep: { value: s.deep }, uFog: { value: [...s.fog] },
       uTurb: { value: 0 }, uHaze: { value: 0 }, uCover: { value: 0 }, uCirrus: { value: 0 }, uSunE: { value: 0 }, uDrift: { value: [0, 0] }, uOct: { value: 5 },
     };
     this.push();
@@ -133,13 +133,15 @@ export class Atmosphere {
   }
   push() {
     const s = this.s, u = this.uniforms, e = s.elev * Math.PI / 180, a = s.az * Math.PI / 180; u.uSun.value.set(Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a));
-    u.uTurb.value = s.turb; u.uHaze.value = s.haze; u.uCover.value = s.cover; u.uCirrus.value = s.cirrus; u.uSunE.value = Math.min(1, s.sunI / CLEAR.sunI);
+    u.uFog.value[0] = s.fog[0] * this.reach; u.uFog.value[1] = s.fog[1] * this.reach; u.uTurb.value = s.turb; u.uHaze.value = s.haze; u.uCover.value = s.cover; u.uCirrus.value = s.cirrus; u.uSunE.value = Math.min(1, s.sunI / CLEAR.sunI);
   }
   // 霧在色調映射之後才套用，所以先把地平線顏色換算成映射後的亮度
   fog(f) {
     const g = x => { const v = x * this.renderer.toneMappingExposure / .6; return (v * (v + .0245786) - .000090537) / (v * (.983729 * v + .432951) + .238081) * .95; }, h = this.s.horizon;
-    f.color.setRGB(g(h[0]), g(h[1]), g(h[2])); f.near = this.s.fog[0]; f.far = this.s.fog[1];
+    f.color.setRGB(g(h[0]), g(h[1]), g(h[2])); [f.near, f.far] = this.uniforms.uFog.value;
   }
+  // 大型案場的鏡頭較遠，霧的起點與終點等比拉長，避免風暴時整座案場被霧遮住。標準案場為 1
+  setReach(k) { this.reach = k; this.push(); }
   setQuality(octaves) { this.uniforms.uOct.value = octaves; }
   // ---- 環境反射 ----
   // 每次切換天候最多重建兩次：過渡到一半與完全穩定。鍵值相同就沿用，並限制最短間隔

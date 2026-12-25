@@ -63,6 +63,13 @@ export function normalizePlantConfig(cfg) {
   return { config, clamped: warnings.length > 0, warnings };
 }
 
+// 接受預設案場名稱或設定物件，回傳可直接交給 buildPlant() 的設定。名稱不存在或不是物件時丟出 RangeError
+export function resolvePlantConfig(input) {
+  const cfg = typeof input === 'string' && Object.hasOwn(PLANT_PRESETS, input) ? PLANT_PRESETS[input] : input;
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new RangeError('案場設定須為 small、standard、large 或設定物件。');
+  return normalizePlantConfig(cfg);
+}
+
 function replacement(s, prices) {
   const v = k => prices?.[k]?.price ?? prices?.[k] ?? PRICES[k][0];
   return s.totalPanels * (v('module') + v('float') + v('labor')) + s.walkways * v('walk') + s.mooringLines * v('moor')
@@ -204,7 +211,10 @@ export function buildPlant(cfg = PLANT_PRESETS.standard, assetSpec) {
     if (dx > 0 && dz > 0) { const l = Math.hypot(dx, dz); return [l - r, Math.sign(x) * dx / l, Math.sign(z) * dz / l]; }
     return dx - r > dz - r ? [dx - r, Math.sign(x), 0] : [dz - r, 0, Math.sign(z)];
   }
-  const MANHOLE = { x: 0, z: POND.hz + 8.5 }, DOCK = { x: -34, z: POND.hz - 6 };
+  // 碼頭與工作船停在南岸的直線段，並避開電纜上岸的水道。小型水池放不下時往中央靠
+  const straight = POND.hx - POND.r - 3, landings = site.trunks.flatMap(t => [t.p[3][0], t.p[4][0]]);
+  const berth = [34, 28, 40, 22, 46, 16, 52, 10, 4].find(d => d <= straight && landings.every(x => Math.abs(x + d - 1.25) >= 5)) ?? Math.min(34, straight);
+  const MANHOLE = { x: 0, z: POND.hz + 8.5 }, DOCK = { x: -berth, z: POND.hz - 6 };
   return { ...site, MOD, PX, PZ, PER, UGX, UGZ, GAP, MANHOLE, DOCK, blocks, pins, lines, inverters, units, moduleUnit,
     islands: ISL, grid: { bx: BX, bz: BZ }, perBlock: 12, modLocal, unitName, modName, pondOut };
 }
