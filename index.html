@@ -42,6 +42,7 @@ h1,h2,h3,p{margin:0}
 #qual,#lang{display:flex;background:#0f3f46d9;border-radius:6px}
 #qual .g,#lang .g{padding:0 9px;font-size:13px;background:none}
 #lang .g{min-width:40px}
+#snd{white-space:nowrap}
 #qual .g[aria-pressed=true],#lang .g[aria-pressed=true]{background:#fff}
 #hud{position:absolute;left:calc(12px + var(--sal));right:12px;bottom:calc(12px + var(--sab));display:flex;gap:8px 10px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;pointer-events:none}
 #tip{background:#0f3f46e6;color:#fff;border-radius:8px;padding:9px 14px;font-size:15px;max-width:min(100%,520px)}
@@ -59,6 +60,7 @@ h1,h2,h3,p{margin:0}
   <header id="head"><h1>水上型太陽能損失模擬</h1><p id="cap">4 座浮島、4,608 片、2.53 MWp</p><span id="offline-badge" role="status" hidden>離線展示已就緒</span></header>
   <div id="cams">
     <div id="lang" role="group" aria-label="語言 Language"><button class="g" data-l="zh" lang="zh-Hant-TW" aria-pressed="true" title="Traditional Chinese">ZH</button><button class="g" data-l="en" lang="en" aria-pressed="false" title="English">EN</button></div>
+    <button class="g" id="snd" aria-pressed="false">音效關</button>
     <button class="g" data-v="all">全景</button><button class="g" data-v="top">俯視</button><button class="g" data-v="near">浮台</button><button class="g" data-v="inv">Inverter</button><button class="g" data-v="sta">PV Station</button>
     <button class="g" id="bx" aria-pressed="false">水下錨定</button><button class="g" id="bl" aria-pressed="true">名稱</button><button class="g" id="bm" aria-pressed="true">損壞標色</button>
     <div id="qual" role="group" aria-label="畫質"><button class="g" data-q="high" aria-pressed="false">高畫質</button><button class="g" data-q="balanced" aria-pressed="false">平衡</button><button class="g" data-q="low" aria-pressed="false">省電</button></div>
@@ -180,7 +182,7 @@ a{color:var(--hot)}
  #p-inc,#p-ast,#p-scn,#res{grid-area:2/2;border:0;border-left:1px solid var(--line)}
  #panel[data-t=res] #p-inc,#panel:not([data-t=res]) #res{display:none}
 }
-@media(max-width:1179px) and (max-height:500px){#app{grid-template-columns:minmax(0,1fr) calc(330px + var(--sar))}#head{display:flex;align-items:center;gap:14px;max-width:none}#offline-badge{margin:0}#head p,#key{display:none!important}#tabs{padding-right:var(--sar)}#cams{top:calc(44px + var(--sat));left:0;right:0;max-width:none;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:2px 12px 2px calc(12px + var(--sal))}#cams .g,#qual,#lang{flex:none}#qual{order:-1}#lang{order:-2}#tip{font-size:14px;padding:6px 10px}}
+@media(max-width:1179px) and (max-height:500px){#app{grid-template-columns:minmax(0,1fr) calc(330px + var(--sar))}#head{display:flex;align-items:center;gap:14px;max-width:none}#offline-badge{margin:0}#head p,#key{display:none!important}#tabs{padding-right:var(--sar)}#cams{top:calc(44px + var(--sat));left:0;right:0;max-width:none;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:2px 12px 2px calc(12px + var(--sal))}#cams .g,#qual,#lang{flex:none}#snd{order:-1}#qual{order:-2}#lang{order:-3}#tip{font-size:14px;padding:6px 10px}}
 /* 直立手機與窄視窗：三段底部抽屜。高度由 data-snap 決定，app.js 的 snaps() 使用同一組數值。
    #app 的 padding 不影響絕對定位的子元素，只讓 app.js 讀得到安全區尺寸 */
 @media(max-width:820px) and (min-height:501px){
@@ -203,7 +205,8 @@ a{color:var(--hot)}
  #head{left:14px;right:14px;top:calc(10px + var(--sat));max-width:none;display:flex;align-items:center;justify-content:space-between;gap:10px}#head p{display:none}#offline-badge{margin:0}
  #cams{left:0;right:0;top:calc(42px + var(--sat));max-width:none;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:2px 12px;scrollbar-width:none}
  #head h1{font-size:19px;white-space:nowrap}
- #cams .g{flex:none;min-height:44px}#qual,#lang{flex:none;order:-1}#lang{order:-2}#lang .g{min-width:44px}#qual .g{padding:0 11px}#run .g{min-height:44px}#tip{font-size:14px;padding:7px 11px}
+ /* 語言、畫質與音效三組固定在最前面，375px 寬時不必捲動就看得到，每顆按鈕仍有 44px 可觸控 */
+ #cams{gap:4px}#cams .g{flex:none;min-height:44px}#qual,#lang{flex:none;order:-2}#lang{order:-3}#lang .g,#qual .g{min-width:44px;padding:0 7px}#cams #snd{order:-1;min-width:58px;padding:0 7px;font-size:13px}#run .g{min-height:44px}#tip{font-size:14px;padding:7px 11px}
  #hud{left:10px;right:10px;bottom:22px}
 }
 </style>

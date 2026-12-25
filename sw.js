@@ -1,8 +1,8 @@
 // 離線展示：先用快取回應，連線時在背景整批更新，下次開啟就是新版
 // 新增或移除 App 檔案時，要同步修改 FILES，並把 CACHE 的版本號加一
-const CACHE = 'fpv-offline-v4';
+const CACHE = 'fpv-offline-v5';
 const FILES = [
-  './', 'index.html', 'advice.js', 'app.js', 'assets.js', 'atmosphere.js', 'claims.js', 'curve.js', 'equipment.js', 'export.js', 'fields.js', 'i18n.js', 'plant.js', 'report.js', 'sim.js', 'textures.js', 'view.js', 'water.js', 'thumb.jpg',
+  './', 'index.html', 'advice.js', 'app.js', 'assets.js', 'atmosphere.js', 'audio.js', 'claims.js', 'curve.js', 'effects.js', 'equipment.js', 'export.js', 'fields.js', 'i18n.js', 'plant.js', 'report.js', 'sim.js', 'textures.js', 'view.js', 'water.js', 'thumb.jpg',
   'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js',
 ];
 

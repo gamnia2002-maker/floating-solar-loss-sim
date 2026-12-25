@@ -20,6 +20,7 @@ export const EN = {
   '這個裝置無法顯示 3D 畫面。請更新瀏覽器，或改用電腦開啟。': 'This device cannot display the 3D view. Please update the browser or open the page on a computer.',
   '3D 案場': '3D plant', '水上型太陽能案場 3D 模型，點任一位置觸發事故': '3D model of the floating solar plant. Select any spot to trigger an incident',
   '語言 Language': 'Language', '全景': 'Overview', '俯視': 'Top', '浮台': 'Floats', '水下錨定': 'Moorings', '名稱': 'Labels', '損壞標色': 'Damage colors', '畫質': 'Graphics quality', '高畫質': 'High', '平衡': 'Balanced', '省電': 'Saver',
+  '音效關': 'Sound Off', '音效開': 'Sound On', '這個瀏覽器不支援音效。': 'This browser does not support sound.',
   '直接損失': 'Direct loss', '連帶損失': 'Consequential loss', '完好但停機': 'Intact but offline', '暫停': 'Pause', '繼續': 'Resume', '直接看結果': 'Skip to result', '計算中…': 'Calculating…', '模擬中': 'running',
   '設定與損失結果': 'Settings and loss results', '展開面板': 'Expand panel', '展開到最大': 'Expand fully', '收合面板': 'Collapse panel',
   '事故': 'Incident', '資產': 'Assets', '情境': 'Scenarios', '結果': 'Results',

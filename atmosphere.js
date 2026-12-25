@@ -101,7 +101,7 @@ export class Atmosphere {
   constructor(renderer, scene, U, pmrem = new THREE.PMREMGenerator(renderer)) {
     this.renderer = renderer; this.scene = scene; this.pmrem = pmrem; this.receivers = [];
     this.pmremRebuilds = 0; this.pmremDisposals = 0; this.env = null; this.envKey = ''; this.builtAt = 0;
-    this.mode = DEFAULT_MOOD; this.key = `${DEFAULT_MOOD}:1`; this.goal = MOODS[DEFAULT_MOOD]; this.s = copyMood(this.goal); this.gap = 0; this.age = 0; this.clock = 0; this.next = null;
+    this.mode = DEFAULT_MOOD; this.key = `${DEFAULT_MOOD}:1`; this.goal = MOODS[DEFAULT_MOOD]; this.s = copyMood(this.goal); this.gap = 0; this.age = 0; this.clock = 0; this.next = null; this.glow = 0;
     const s = this.s; this.uniforms = {
       uSun: U.sun, flash: U.flash, uZenith: { value: s.zenith }, uHorizon: { value: s.horizon }, uSunCol: { value: s.sun }, uLit: { value: s.lit }, uDark: { value: s.dark }, uGround: { value: s.ground }, uDeep: { value: s.deep }, uFog: { value: s.fog },
       uTurb: { value: 0 }, uHaze: { value: 0 }, uCover: { value: 0 }, uCirrus: { value: 0 }, uSunE: { value: 0 }, uDrift: { value: [0, 0] }, uOct: { value: 5 },
@@ -122,9 +122,11 @@ export class Atmosphere {
     const q = Math.round(Math.max(0, Math.min(1, strength)) * 10) / 10, key = `${mode}:${q}`; this.next = null; this.age = 0; if (key === this.key) return;
     this.key = key; this.mode = mode; this.goal = blend(copyMood(CLEAR), MOODS[mode], q); this.gap = 1;
   }
+  // 雷擊照亮天空：照度立刻拉高，再於約半秒內衰減到 0。不影響天候，也不重建環境貼圖
+  pulse(strength = 1) { this.glow = Math.max(this.glow, Math.min(1, strength)); }
   // 每幀呼叫一次。天候剛穩定下來的那一幀回傳 true
   update(dt, storm, dir) {
-    this.clock += dt; this.age += dt; const n = this.next; if (n && this.age >= n.hold) this.set(n.mode, n.strength);
+    this.clock += dt; this.age += dt; this.glow = this.glow > .003 ? this.glow * Math.exp(-Math.max(0, dt) * 8) : 0; const n = this.next; if (n && this.age >= n.hold) this.set(n.mode, n.strength);
     let settled = false; if (this.gap > 0) { const k = 1 - Math.exp(-dt * 1.6); this.gap *= 1 - k; settled = this.gap < .004; if (settled) this.gap = 0; blend(this.s, this.goal, settled ? 1 : k); }
     const d = this.uniforms.uDrift.value, v = dt * (.004 + storm * .03); d[0] -= dir[0] * v; d[1] -= dir[1] * v; // 累加位移，風速改變時雲不會跳動
     this.push(); this.refresh(); return settled;

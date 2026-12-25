@@ -149,6 +149,35 @@ test.describe('桌機 1440x900', () => {
     expect(await debug(page)).toMatchObject({ shadowsEnabled: true, fireLightPresent: true, waterShaderActive: true, skyShaderActive: true });
   });
 
+  test('音效預設靜音，點擊後才建立 AudioContext，中英文標籤與狀態一致', async ({ page }) => {
+    await open(page, 'low'); const snd = page.locator('#snd'), shows = async (text, on) => { await expect(snd).toHaveText(text); await expect(snd).toHaveAttribute('aria-pressed', String(on)); };
+    const silent = { audioMuted: true, audioContextCreated: false, audioUnlocked: false, audioActiveLayers: [], audioDisposed: false }; expect(await debug(page)).toMatchObject(silent); await shows('音效關', false);
+    await page.click('#lang [data-l="en"]'); await shows('Sound Off', false); await page.click('#lang [data-l="zh"]'); await shows('音效關', false);
+    await fireAt(page, 'typhoonInc', NORTH); await started(page, 'typhoonInc'); expect(await debug(page)).toMatchObject(silent); // 觸發事故不會自行出聲
+
+    await snd.click(); await shows('音效開', true); expect(await debug(page)).toMatchObject({ audioMuted: false, audioContextCreated: true, audioUnlocked: true });
+    await expect.poll(async () => (await debug(page)).audioActiveLayers).toEqual(expect.arrayContaining(['wind', 'waves', 'rain']));
+    await page.evaluate(() => { window.__ctx = window.__fpv.audio.ctx; }); await page.click('#lang [data-l="en"]'); await shows('Sound On', true); expect(await leftover(page)).toEqual([]); await tidy(page);
+    await snd.click(); await shows('Sound Off', false); expect(await debug(page)).toMatchObject({ audioMuted: true, audioContextCreated: true, audioActiveLayers: [] });
+    await snd.click(); await shows('Sound On', true); expect(await page.evaluate(() => window.__ctx === window.__fpv.audio.ctx)).toBe(true);
+  });
+
+  test('切換事故與重設後沒有殘留聲層與粒子，dispose 完整釋放', async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 600 }); await open(page, 'low'); await page.click('#snd');
+    // 單發聲音很短，改為記錄曾經播放過的聲層
+    await page.evaluate(() => { const a = window.__fpv.audio, play = a.play; window.__played = []; a.play = function (layer, parts) { window.__played.push(layer); return play.call(this, layer, parts); }; });
+    const played = () => page.evaluate(() => window.__played), layers = async () => (await debug(page)).audioActiveLayers;
+    await fireAt(page, 'lightningInc'); expect(await played()).toContain('thunder');
+    await fireAt(page, 'hailInc'); await expect.poll(layers).toContain('hail'); await expect.poll(async () => (await debug(page)).effectsStats.live.water).toBeGreaterThan(0);
+    await fireAt(page, 'impactInc'); await expect.poll(played).toContain('impact');
+    await fireAt(page, 'fireInc'); await expect.poll(layers).toContain('fire'); await expect.poll(async () => { const { smoke, ember } = (await debug(page)).effectsStats.live; return smoke > 0 && ember > 0; }).toBe(true); expect(await layers()).not.toContain('hail');
+
+    await page.locator('#reset').evaluate(e => e.click()); await expect.poll(layers).toEqual(['wind', 'waves']); await expect.poll(async () => (await debug(page)).effectsStats.live).toEqual({ water: 0, smoke: 0, ember: 0, debris: 0 });
+    expect(await debug(page)).toMatchObject({ audioMuted: false, simInc: null, simPlaying: false, shadowsEnabled: true, fireLightPresent: true }); expect(problems).toEqual([]);
+    await page.evaluate(() => { window.__stop = true; window.__fpv.view.dispose(); });
+    expect(await page.evaluate(() => { const d = window.__fpvDebug; return [d.audioDisposed, d.audioMuted, d.audioContextCreated, d.audioActiveLayers, d.effectsStats.disposed]; })).toEqual([true, true, false, [], true]);
+  });
+
   test('離線重載仍可完整運行', async ({ page, context }) => {
     await open(page, 'low');
     await expect(page.locator('#offline-badge')).toBeVisible();
@@ -278,6 +307,21 @@ for (const [width, height] of [[390, 844], [375, 667]]) test.describe(`iPhone ${
     for (const t of ['high', 'low']) { await page.tap(`#qual [data-q="${t}"]`); await expect.poll(async () => { const d = await debug(page); return [d.dpr, d.shadowMapActual, d.particleScale]; }).toEqual(TIERS[t]); }
     await page.reload({ waitUntil: 'domcontentloaded' }); await ready(page);
     expect((await debug(page)).quality).toBe('low');
+  });
+
+  test('音效鈕在工具列完整可見，中英文開關都不換行、不重疊、不溢出', async ({ page }) => {
+    await open(page, 'low'); await at(page, 'peek'); expect(await debug(page)).toMatchObject({ audioMuted: true, audioContextCreated: false });
+    for (const [l, off, on] of [['zh', '音效關', '音效開'], ['en', 'Sound Off', 'Sound On']]) {
+      await page.tap(`#lang [data-l="${l}"]`);
+      for (const [text, pressed] of [[off, 'false'], [on, 'true'], [off, 'false']]) {
+        await expect(page.locator('#snd')).toHaveText(text); await expect(page.locator('#snd')).toHaveAttribute('aria-pressed', pressed); await tidy(page);
+        const boxes = await page.locator('#lang .g, #qual .g, #snd').evaluateAll(b => b.map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })); expect(boxes).toHaveLength(6);
+        boxes.forEach((a, i) => { expect(a[0]).toBeGreaterThanOrEqual(0); expect(a[2]).toBeLessThanOrEqual(width); expect(a[3] - a[1]).toBeGreaterThanOrEqual(44); expect(a[3] - a[1]).toBeLessThan(50); boxes.slice(i + 1).forEach(b => expect(a[2] <= b[0] + .5 || b[2] <= a[0] + .5).toBe(true)); });
+        await page.tap('#snd');
+      }
+      await page.tap('#snd'); await expect(page.locator('#snd')).toHaveText(off);
+    }
+    expect(await debug(page)).toMatchObject({ audioMuted: true, audioContextCreated: true, audioActiveLayers: [] }); expect((await page.locator('#stage').boundingBox()).height / height).toBeGreaterThan(.88);
   });
 
   test('雙語、四維損失與試算在手機不破版，也不重設模擬', async ({ page }) => {

@@ -26,6 +26,8 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 | `atmosphere.js` | V3：天空、天候設定與動態環境反射貼圖 |
 | `equipment.js` | V3：設備的幾何、材質、配置與釋放，依案場設定建立 |
 | `textures.js` | V3：設備的程序化貼圖與共用快取 |
+| `effects.js` | V3：飛沫、冰雹、熱煙、火星、水花、碎片、雷擊補光與浮台陣風擺盪 |
+| `audio.js` | V3：以 Web Audio 即時合成的氣候與事故音效，預設靜音 |
 | `report.js` | A4 報告與 PDF |
 | `claims.js` | V2：四維損失分類、PD 自負額、BI 等待期，純計算 |
 | `advice.js` | V2：11 種事故的中英文損防、減損與蒐證建議 |
@@ -80,12 +82,12 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 | 省電 `low` | 1.0 | 512 | 40% | 無 |
 
 - 規格寫在 `view.js` 的 `QUALITY`，由 `setQuality(tier)` 即時套用。切換時丟棄舊的陰影貼圖，下一幀以新尺寸重建，不影響模擬與鏡頭。
-- 非關鍵粒子只指火焰與煙霧的粒子。斜雨不減量，火光 PointLight 的亮度與位置也不受粒子比率影響。
+- 非關鍵粒子指火焰與煙霧的粒子，V3 Round 3 起也包含 `effects.js` 的粒子與碎片。斜雨不減量，火光 PointLight 的亮度與位置也不受粒子比率影響。
 - V3 起另外依檔位調整水面細波層數（7、5、4）、雲層雜訊層數（5、4、3）與水面雲影（省電檔不畫）。水面網格與大波浪在各檔位完全相同。
 - V3 Round 2 起，省電檔不讀取設備的凹凸貼圖（`detail: false`）。設備的形狀、數量、顏色、粗糙度與陰影在各檔位完全相同。
 - 陰影的 `bias` 與 `normalBias` 隨解析度調整，避免低解析度出現條紋。`bias` 另外隨太陽仰角放大。
 - 使用者的選擇存在 localStorage 的 `fpv-quality`，值為 `high`、`balanced` 或 `low`。
-- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`lang`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。V3 新增 `atmosphereMode`、`pmremRebuilds`、`pmremDisposals`、`activeEnvTargets`、`waterShaderActive`、`skyShaderActive`，後兩項只有在著色器連結成功且實際畫過之後才為 `true`。Round 2 新增 `equipmentStats`，內容見「資產架構與 v4.0 相容」。
+- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`lang`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。V3 新增 `atmosphereMode`、`pmremRebuilds`、`pmremDisposals`、`activeEnvTargets`、`waterShaderActive`、`skyShaderActive`，後兩項只有在著色器連結成功且實際畫過之後才為 `true`。Round 2 新增 `equipmentStats`，內容見「資產架構與 v4.0 相容」。Round 3 新增 `effectsStats`、`audioMuted`、`audioContextCreated`、`audioUnlocked`、`audioActiveLayers` 與 `audioDisposed`，內容見「Round 3」兩節。
 
 ## 手機底部抽屜
 
@@ -168,8 +170,8 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 | 輪次 | 範圍 | 狀態 |
 |---|---|---|
 | Round 1 | 環境與光影：水面、天空、天候、環境反射 | 已合併（PR #3） |
-| Round 2 | 設備建模與細節：太陽能板、浮筒、Inverter 等外觀 | 已完成並開立 PR，尚未合併 |
-| Round 3 | 後製特效與音效，例如泛光。音效預設靜音，由使用者自行開啟 | 未開始 |
+| Round 2 | 設備建模與細節：太陽能板、浮筒、Inverter 等外觀 | 已合併（PR #4） |
+| Round 3 | 進階物理特效與程序化氣候音效。音效預設靜音，由使用者自行開啟 | 程式與 Vitest 198 項及 WebGL 冒煙驗證通過，待完整 Playwright 回歸與 PR 審查 |
 
 每一輪都受紅線、三大避坑守則與五個凍結檔案約束，不提前做下一輪的內容。
 
@@ -240,16 +242,73 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 | `report.js` | `333e35636c6c37d21129a27304e7a077cd7d3eede6d63d3168b22a3d277aa275` |
 | `export.js` | `1be1b997f7f1cd436221a21b107f3762d50e6a710da01aa032598eafd3b582a6` |
 
+### Round 3：災害特效 `effects.js`
+
+`Effects` 是一座案場的全部特效，`Sway` 是浮台的陣風擺盪。兩者都由 `View.equip(site)` 建立，換案場時先釋放舊的再建立新的。
+
+| 特效 | 觸發 | 內容 |
+|---|---|---|
+| 飛沫與水霧 | 風暴強度超過 0.3 | 七成由浮島的迎風邊緣打起，其餘由浪尖吹散，順風飄移 |
+| 斜雨 | 與先前相同 | 傾斜角度隨風暴強度加大，方向跟著風向。數量不隨畫質減少 |
+| 雷擊補光 | `view.strike()` | 三次放電的高強度 PointLight，並呼叫 `Atmosphere.pulse()` 拉高天空、水面與環境光的照度，約半秒內衰減 |
+| 冰雹 | `view.hail()`，由 `hailInc` 觸發 | 落在設備或堤岸會反彈，落在水面會濺起水花。落速與大小依冰雹直徑 |
+| 熱煙羽流與火星 | 有燃燒點時，含 `fireInc`、`stationInc` 與災後起火 | 上升翻騰並隨風飄散。原有火焰、煙霧與火光 PointLight 不變 |
+| 水花與碎片 | 墜落物或漂流物抵達的瞬間 | 落水為皇冠狀水花與水柱，砸中硬面為翻滾碎片、碎屑與煙塵 |
+| 陣風擺盪 | 每幀 | 陣風沿風向推進，帶動俯仰、橫搖與起伏。斷纜越多，整座浮島漂移越大、擺盪越久 |
+
+- `effectsLayout(site)` 由案場設定算出浮島範圍、迎風邊緣與粒子上限，數量不可寫死。
+- 只有三組粒子、一組實例化碎片與一盞補光燈，兩個材質共用同一個尺寸 uniform。補光燈平時亮度為 0 但固定留在場景，閃光時才不必重新編譯材質。
+- 畫質只縮放粒子上限與發射密度，比率沿用 `QUALITY` 的 `particles`。發射量依時間累計，與每秒幀數無關。
+- 擺盪與漂移只加在畫面上，`sim.js` 的位置與損失結果都不變。翻覆、堆疊、擱淺與下沉的浮台不套用擺盪。同一座浮島的漂移量相同，浮台之間不會因此裂開。
+- `effectsStats` 回報各組上限、目前上限 `limits`、存活數量 `live`、`scale`、`flash`、`hail`、`islands`、`panels` 與 `disposed`。
+
+### Round 3：氣候音效 `audio.js`
+
+全部以 Web Audio 即時合成，沒有任何音檔，離線可用。`mix(state)` 是純函式，由風速、陣風、浪湧、風暴、雨、火勢與冰雹算出各聲道的音量與頻率。
+
+| 聲層 | 合成方式 | 調變來源 |
+|---|---|---|
+| `wind` | 粉紅噪音加帶通 | 風速與陣風 |
+| `waves` | 低頻噪音加低通 | 風暴強度與鏡頭目標處的波浪高度 |
+| `rain` | 白噪音加高通與帶通 | 斜雨的不透明度 |
+| `fire` | 低頻轟聲，加上稀疏的劈啪聲 | 燃燒點數量 |
+| `hail` | 稀疏的高頻顆粒聲 | 降雹強度 |
+| `thunder` | 高頻裂響與低頻轟鳴，單發 | `view.strike()`，與閃光使用同一組時間 |
+| `impact` | 硬面為低頻重擊與碎屑，落水為水花，單發 | 撞擊的瞬間，音量依質量 |
+
+iOS Safari 與預設靜音規範，後續修改不可放寬：
+
+- 每次載入都是靜音，不記住上次的選擇。使用者點擊 `#snd` 之前不建立 `AudioContext`，事故也不會自行出聲。
+- `new AudioContext()` 與 `resume()` 只能在點擊事件的處理函式內同步呼叫，前面不可有 `await` 或計時器。
+- 來電或切換 App 可能讓 iOS 停住 `AudioContext`。回到頁面時不直接 `resume()`，而是等使用者下一次點擊畫面任一處。
+- 音量一律用 `setTargetAtTime` 平滑變化，不可直接改 `value`。靜音淡出後約 0.7 秒才 `suspend()`，靜音期間不耗電。
+- 頁面隱藏時淡出，回來後若未靜音就淡入。`view.clear()` 會呼叫 `reset()`，只保留 `wind` 與 `waves`。
+- 噪音素材每種只產生一次，首尾交疊後循環。單發聲音播完立即釋放，同時最多 10 個。
+- `dispose()` 釋放全部節點與監聽器並關閉 `AudioContext`，之後不可再開啟。`view.dispose()` 會一併呼叫。
+- `audioUnlocked` 表示已在點擊事件內要求播放，且瀏覽器沒有拒絕。`audioActiveLayers` 只列出目前聽得到的聲層，靜音時為空陣列。
+
+按鈕的中文為「音效關」與「音效開」，英文為 Sound Off 與 Sound On，文字表示目前狀態，並同步 `aria-pressed`。手機上依序為語言、畫質、音效，寬度 375px 時不必捲動就能看到。
+
+### v3.0 三輪總結
+
+| 輪次 | 新增模組 | 成果 |
+|---|---|---|
+| Round 1 | `water.js`、`atmosphere.js` | 水面與浮台共用波浪、11 種事故天候、動態環境反射 |
+| Round 2 | `equipment.js`、`textures.js` | 設備寫實外觀、程序化貼圖、參數化資產架構 |
+| Round 3 | `effects.js`、`audio.js` | 災害特效、陣風擺盪、程序化音效 |
+
+三輪都沒有修改五個凍結檔案，沒有新增外部資源或建置步驟。`Water`、`Atmosphere`、`Equipment`、`Effects`、`ClimateAudio` 與 `View` 都有 `dispose()`。
+
 ## 離線展示
 
 頁面載入時沒有任何外部網路請求。唯一的外部網址是「模型依據」裡的參考案例，使用者點擊才會開啟。
 
-`sw.js` 目前的快取版本為 `fpv-offline-v4`，預先快取以下檔案：
+`sw.js` 目前的快取版本為 `fpv-offline-v5`，預先快取以下檔案：
 
 - `./`、`index.html`、`thumb.jpg`
 - `app.js`、`assets.js`、`curve.js`、`fields.js`、`plant.js`、`report.js`、`sim.js`、`view.js`
 - V2 新增：`advice.js`、`claims.js`、`export.js`、`i18n.js`
-- V3 新增：`water.js`、`atmosphere.js`、`equipment.js`、`textures.js`
+- V3 新增：`water.js`、`atmosphere.js`、`equipment.js`、`textures.js`、`effects.js`、`audio.js`
 - `vendor/three/three.module.min.js`
 - `vendor/three/addons/controls/OrbitControls.js`
 
@@ -279,6 +338,11 @@ npm run test:e2e
 - 根因：頁面迴圈以 `requestAnimationFrame` 的時間戳減去啟動時的 `performance.now()` 計算每幀間隔。第一幀的時間戳可能早於啟動時間，間隔為負值，`atmosphere.js` 的 `age` 因此在開頭幾幀是負值（實測約 -0.01 到 -0.08 秒）。`set()` 原本以 `hold > this.age` 判斷是否延後切換，沒有指定停留時間時 `hold` 為 0，0 大於負的 `age`，第一次事故的天候就被排入 `next`，畫面暫時停在 `clearAfternoon`。SwiftShader 每幀很慢，負值可能持續數秒，測試在這段期間讀到 `clearAfternoon`，天候集合就多出一種。單獨重跑同一項測試時通過，屬於與時序有關的偶發失敗。這個問題在 Round 1 就存在，不是 Round 2 設備改動造成的。
 - 修正：`set()` 只在 `hold > 0` 且 `hold > this.age` 時延後切換，沒有停留時間的切換一律立即生效。風暴結束後 `afterStorm` 的 3.5 秒停留不受影響。沒有修改任何測試斷言，20 次切換與洩漏檢查全部保留。新增 1 項單元測試，確認 `age` 為負值時沒有停留時間的切換立即生效，且有停留時間的切換仍會延後。
 - 修正後：Vitest 172 項全數通過。第 6 項瀏覽器測試單獨重跑通過，耗時 4.6 分鐘。修正後的完整 Playwright 回歸結果以 PR 說明為準。
+- Round 3 新增：單元測試以假的 AudioContext 檢查預設靜音、點擊解鎖、平滑淡出、頁面隱藏、重設、釋放與聲層調變，並檢查特效的參數化上限、畫質縮放、各種觸發、閃光衰減、浮台擺盪與釋放。瀏覽器測試新增桌機 2 項，以及 390x844 與 375x667 各 1 項。原有 21 項沒有刪除，斷言沒有放寬。
+- 2026-12-25 Round 3 Stage R3-A 已通過 `node --check`（9 個模組全過）、Vitest 198 項全數通過、無頭 Chromium WebGL 冒煙測試（含預設靜音、點擊解鎖與 390x844／375x667 零溢出）與五個凍結檔 SHA-256 一致性檢查；完整多裝置 Playwright 回歸與前後對比影片於 Stage R3-B 執行。
+- 2026-12-25 Round 3 收尾修正：SwiftShader 等慢速算圖環境下，主迴圈把每幀間隔上限壓在 0.1 秒，一般播放時模擬步進又受 `dt` 上限 0.05 秒與每幀最多 14 步限制，事故進度因此落後真實時間，第 4 項「墜落物從 46 m 落下並砸壞模組」與第 13 項「四維損失面板，自負額與 BI 即時重算且沒有負數」在 120 秒輪詢內等不到結果而失敗。第一次完整 Playwright 回歸 25 項中 23 項通過，這 2 項失敗。
+- 修正：`app.js` 的 `tick` 另外接收真實幀間隔 `wall`。`wall > 0.12` 秒時視為慢速算圖，改以真實間隔（最多 0.45 秒）累計步進，每幀最多 72 步，單幀計算時間放寬到最多 280 毫秒，沒跑完的步數留到下一幀。一般裝置 `wall` 不超過 0.12 秒，行為與原本完全相同。固定步長不變，結果不受影響。五個凍結檔案沒有修改，測試斷言沒有刪除或放寬。
+- 修正後驗證：`node --check app.js` 通過；Vitest 198 項全數通過；第 4 項（43.9 秒）與第 13 項（2.0 分鐘）重跑 2 項全數通過；修正後完整 Playwright 回歸 25 項全數通過，0 失敗，耗時 39.8 分鐘；五個凍結檔案 SHA-256 與基準一致。PR 的 GitHub Actions 會再跑一次完整測試。
 - 逾時設定：環境變數 `CI` 存在時，`playwright.config.mjs` 與 `e2e.spec.mjs` 的 `wait()` 把最長等待時間乘以 2，本機維持原值。條件成立就立即往下，所以正常情況不會變慢。`ci.yml` 的工作上限由 45 分鐘改為 90 分鐘，因為 Round 1 的瀏覽器測試本機就需要 27.6 分鐘。
 - SwiftShader 以 CPU 算圖，瀏覽器測試需要數分鐘。它不能代表真實手機的 GPU 效能，上線前仍應以實機確認流暢度與安全區。
 - GitHub Actions 的 `.github/workflows/ci.yml` 會在 push 與 pull request 時執行兩組測試。
@@ -308,7 +372,7 @@ npm run test:e2e
 
 ### V3：環境、設備與特效（開發中）
 
-- Round 1 環境與光影、Round 2 設備建模與細節、Round 3 後製特效與音效（預設靜音）。內容見「V3 三輪藍圖」
+- Round 1 環境與光影、Round 2 設備建模與細節、Round 3 進階物理特效與音效（預設靜音）。內容見「V3 三輪藍圖」
 
 ### 後續候選方向，尚未定案
 
@@ -323,7 +387,8 @@ npm run test:e2e
 | 項目 | 內容 |
 |---|---|
 | 正式版本 | V2：理賠專業化、雙語與匯出，已上線 |
-| 開發中 | V3 Round 2：設備外觀，分支 `feat/v3-r2-equipment-realism`，尚未合併 |
+| 開發中 | V3 Round 3：進階物理特效與音效，分支 `feat/v3-r3-physics-audio`，尚未合併 |
+| V3 Round 2 | 設備外觀，PR #4 合併 commit `3d25a51` |
 | V3 Round 1 | 環境與光影，PR #3 合併 commit `732d38a` |
 | V2 分支 | `feature/v2-claims-bilingual-export`（PR #2，分支 commit `4f7d811`） |
 | PR #2 合併 commit | `b389f29620e11242dfd5e8f4991cdf0d5ce2391f` |
