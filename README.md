@@ -44,6 +44,8 @@ Three.js 0.170.0 已放在 `vendor/`，執行時不連外部網路。第一次�
 | `view.js` | 3D 場景 |
 | `water.js` | 水面與共用波浪 |
 | `atmosphere.js` | 天空、天候與環境反射 |
+| `equipment.js` | 設備的幾何、材質與配置 |
+| `textures.js` | 設備的程序化貼圖 |
 | `report.js` | PDF 報告 |
 | `claims.js` | 四維損失分類、自負額與 BI 試算 |
 | `advice.js` | 11 種事故的中英文建議 |

@@ -229,12 +229,12 @@ try {
     get shadowsEnabled() { return view.r.shadowMap.enabled && view.sun.castShadow; }, get fireLightPresent() { return !!view.fl?.isPointLight && view.fl.parent === view.scene; }, get camPos() { return view.cam.position.toArray(); },
     get lang() { return lang; }, get simInc() { return sim.inc; }, get simPlaying() { return playing; }, get simDone() { return sim.done; }, islands: ISL.length, panels: MODS, incidents: Object.keys(INC).filter(k => k !== 'look').length,
     get atmosphereMode() { return view.atmo.mode; }, get pmremRebuilds() { return view.atmo.pmremRebuilds; }, get pmremDisposals() { return view.atmo.pmremDisposals; }, get activeEnvTargets() { return view.atmo.activeEnvTargets; },
-    get waterShaderActive() { return view.sea.active; }, get skyShaderActive() { return view.atmo.active; },
+    get waterShaderActive() { return view.sea.active; }, get skyShaderActive() { return view.atmo.active; }, get equipmentStats() { return view.equipmentStats; },
   }) }); view.dirty(); $('boot').remove(); requestAnimationFrame(loop);
 } catch (e) { console.error(e); $('boot').textContent = tr('這個裝置無法顯示 3D 畫面。請更新瀏覽器，或改用電腦開啟。'); }
 // ---- 離線展示：Service Worker 啟用且檔案都在快取裡，才顯示就緒 ----
 async function offline() {
   if (!('serviceWorker' in navigator)) return; await navigator.serviceWorker.register('./sw.js').catch(() => { }); await navigator.serviceWorker.ready;
-  const hit = await Promise.all(['./', 'app.js', 'claims.js', 'advice.js', 'i18n.js', 'export.js', 'view.js', 'water.js', 'atmosphere.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js'].map(f => caches.match(f))); $('offline-badge').hidden = !hit.every(Boolean);
+  const hit = await Promise.all(['./', 'app.js', 'claims.js', 'advice.js', 'i18n.js', 'export.js', 'view.js', 'water.js', 'atmosphere.js', 'equipment.js', 'textures.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js'].map(f => caches.match(f))); $('offline-badge').hidden = !hit.every(Boolean);
 }
 offline().catch(() => { });

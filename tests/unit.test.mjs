@@ -9,15 +9,17 @@ import { DEFAULTS, DISCLAIMER, LIMITS, NOTICE, autoRevenue, biNet, claim, dimens
 import { BOM, briefing, csvCell, record, toCSV, toJSON } from '../export.js';
 import { INC, OBJ, fixP, list } from '../fields.js';
 import { hasCJK, qty, tr } from '../i18n.js';
-import { BLOCKS, ISL, MODS, PRICES, UNITS, acbs, bid, blocks, inverters, lines, modName, pins, station, trunks } from '../plant.js';
+import { BLOCKS, ISL, MOD, MODS, PRICES, UNITS, WALKN, acbs, bid, blocks, inverters, lines, modLocal, modName, pins, station, trunks } from '../plant.js';
 import { Sim } from '../sim.js';
+import { DEFAULT_SITE, Equipment, EquipmentAssets, LAYOUT, buoyHeight, floatsOn, sharedAssets } from '../equipment.js';
+import { TILES, tileUV } from '../textures.js';
 import { Atmosphere, DEFAULT_MOOD, MOODS, moodFor } from '../atmosphere.js';
 import { QUALITY, View, wave } from '../view.js';
 import { WAVE_GLSL, WAVE_LAYERS, evaluateWaveHeight } from '../water.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const read = f => readFileSync(ROOT + f, 'utf8');
-const APP = ['advice.js', 'app.js', 'assets.js', 'atmosphere.js', 'claims.js', 'curve.js', 'export.js', 'fields.js', 'i18n.js', 'plant.js', 'report.js', 'sim.js', 'view.js', 'water.js'];
+const APP = ['advice.js', 'app.js', 'assets.js', 'atmosphere.js', 'claims.js', 'curve.js', 'equipment.js', 'export.js', 'fields.js', 'i18n.js', 'plant.js', 'report.js', 'sim.js', 'textures.js', 'view.js', 'water.js'];
 const PURE = ['advice.js', 'claims.js', 'export.js', 'i18n.js'];
 const INCIDENTS = ['typhoonInc', 'fireInc', 'impactInc', 'hailInc', 'quakeInc', 'mooringInc', 'cableInc', 'lightningInc', 'stationInc', 'theftInc', 'drawInc'];
 
@@ -172,6 +174,79 @@ describe('v3 環境與光影', () => {
     a.set('thunderstorm'); run(1); a.set('afterStorm', 1, 3.5); expect(a.mode).toBe('thunderstorm'); run(3); expect(a.mode).toBe('afterStorm');
     a.set('typhoon', .7); a.set('afterStorm', 1, 3.5); a.set('clearAfternoon'); run(6); expect(a.mode).toBe('clearAfternoon');
     for (const k in MOODS.clearAfternoon) [a.s[k]].flat().forEach((v, i) => expect(v).toBeCloseTo([MOODS.clearAfternoon[k]].flat()[i], 6));
+  });
+});
+
+describe('v3 設備外觀與資產生命週期', () => {
+  // Node 沒有 Canvas：記錄每次建立的畫布，繪圖指令一律接受
+  const canvases = made => (width, height) => { const g = new Proxy({}, { get: (o, k) => k in o ? o[k] : () => ({ addColorStop() { } }) }), c = { width, height, getContext: () => g }; made.push(c); return c; };
+  const uniforms = () => ({ blk: { value: null }, mark: { value: 1 }, storm: { value: 0 }, crack: { value: null } });
+  const rig = site => { const made = [], scene = new THREE.Scene(), assets = new EquipmentAssets(uniforms(), canvases(made)); return { made, scene, assets, eq: new Equipment(scene, assets, site) }; };
+  // 非預設案場：1 座浮島、2 x 3 塊浮台、1 台 Inverter、2 組繫纜、1 條電纜，沒有匯流箱與岸上設備
+  const small = () => {
+    const blocks = []; for (let bz = 0; bz < 3; bz++) for (let bx = 0; bx < 2; bx++) blocks.push({ isl: 0, bx, bz, unit: bz, inv: 0, x: bx * 14, z: bz * 4 });
+    const line = (b, lz) => ({ b, isl: 0, side: '北', lx: 0, lz, ax: 0, ay: -4, az: lz * 3 }); return { islands: [{ n: '甲', x: 0, z: 0, side: 1 }], grid: { bx: 2, bz: 3 }, blocks, inverters: [{ b: 3, lx: 9.5, lz: 1.3, x: 23.5, z: 5.3, name: 'Inverter' }], lines: [line(0, -3), line(5, 3)], trunks: [{ isl: 0, p: [], len: 100 }] };
+  };
+  const capacity = m => m.isInstancedMesh ? m.instanceMatrix.count : m.geometry.instanceCount;
+  const sized = eq => { for (const [k, m] of Object.entries(eq.meshes)) if (!k.startsWith('station:')) { expect(capacity(m), k).toBe(eq.counts[k]); if (!m.isInstancedMesh) for (const a of ['iPos', 'iScl', 'iBlk', 'iSt']) expect(m.geometry.attributes[a].count, `${k} ${a}`).toBe(eq.counts[k]); } };
+
+  it('預設配置與 plant.js 完全一致', () => {
+    const { eq } = rig(); sized(eq); expect(eq.site).toBe(DEFAULT_SITE);
+    expect(eq.counts).toMatchObject({ panels: MODS, loosePanels: MODS, pontoons: MODS, walkways: WALKN + (inverters.length + acbs.length) * 4, connectors: BLOCKS * 10 + pins.length, inverters: 16, acbs: 4, cleats: 160, ropes: 160, buoys: 160, anchors: 160, cableFloats: trunks.length * Math.max(...trunks.map(floatsOn)) });
+    expect(Object.keys(eq.station).sort()).toEqual(Object.keys(station).sort());
+  });
+  it('自訂案場：網格容量完全由設定的陣列長度決定', () => {
+    const { eq } = rig(small()); sized(eq);
+    expect(eq.counts).toMatchObject({ panels: 72, loosePanels: 72, pontoons: 72, walkways: 72 + 24 + 12 + 4, connectors: 60, traysX: 3, traysZ: 1, inverters: 1, acbs: 0, cleats: 2, ropes: 2, buoys: 2, anchors: 2, cableFloats: 15 });
+    expect(Object.keys(eq.station)).toEqual([]); expect(eq.stats).toMatchObject({ islands: 1, siteDisposed: false });
+    const n = 6; for (const k in LAYOUT) for (const q of LAYOUT[k](eq.site)) { expect(q[0]).toBeGreaterThanOrEqual(0); expect(q[0]).toBeLessThan(n); for (const v of q) expect(Number.isFinite(v), k).toBe(true); }
+    expect(read('equipment.js')).not.toMatch(/\b(4608|384|1600|160|136)\b/); // 案場數量不可寫死
+  });
+  it('前面的走道與模組編號對應，燒毀標示才會落在正確位置', () => {
+    const W = LAYOUT.walkways(DEFAULT_SITE); for (let m = 0; m < MODS; m += 7) { expect(W[m][0]).toBe(m / 12 | 0); expect(W[m][1]).toBeCloseTo(modLocal(m % 12)[0], 9); }
+  });
+  it('貼圖、材質與幾何同名只建立一次，成對的貼圖共用同一張表面資料', () => {
+    const { assets, made } = rig(), n = made.length, t = assets.textures.get('module'); expect(assets.textures.get('module')).toBe(t); expect(made).toHaveLength(n); expect(n).toBe(assets.stats.textures);
+    const m = assets.material('panel'); expect(assets.material('panel')).toBe(m); expect(assets.geometry('panel')).toBe(assets.geometry('panel'));
+    expect(m.map).toBe(t.map); for (const k of ['bumpMap', 'roughnessMap', 'metalnessMap']) expect(m[k], k).toBe(t.surface); expect(assets.material('panelLoose').map).toBe(t.map);
+    expect(t.map.colorSpace).toBe(THREE.SRGBColorSpace); expect(t.surface.colorSpace).toBe(THREE.NoColorSpace); expect(() => assets.material('x')).toThrow(); expect(() => assets.geometry('x')).toThrow(); expect(() => assets.textures.get('x')).toThrow();
+  });
+  it('重建案場 10 次：舊網格全部釋放，共用資產不增加', () => {
+    const { assets, made, scene, eq } = rig(); let e = eq; const before = assets.stats, n = made.length;
+    for (let i = 0; i < 10; i++) {
+      const meshes = Object.values(e.meshes), geos = new Set(meshes.map(m => m.geometry)), freed = new Set(), hit = v => v.addEventListener('dispose', () => freed.add(v)); geos.forEach(hit); const clouds = meshes.filter(m => m.isInstancedMesh); clouds.forEach(hit);
+      e.dispose(); e.dispose(); expect(freed.size).toBe(geos.size + clouds.length); expect(scene.children).toHaveLength(0); expect(e.stats).toMatchObject({ meshes: 0, instances: {}, siteDisposed: true, disposed: false });
+      e = new Equipment(scene, assets, i & 1 ? undefined : small()); sized(e);
+    }
+    expect(assets.stats).toEqual(before); expect(made).toHaveLength(n);
+  });
+  it('dispose() 釋放全部貼圖、材質與幾何，之後不可再使用', () => {
+    const { assets, eq } = rig(); assets.crack(); const all = [...assets.materials.values(), ...assets.geometries.values(), ...[...assets.textures.sets.values()].flatMap(s => [s.map, s.surface].filter(Boolean))], freed = new Set(); for (const v of all) v.addEventListener('dispose', () => freed.add(v));
+    const { textures, materials, geometries } = assets.stats; expect([textures, materials]).toEqual([9, 13]); expect(textures + materials + geometries).toBe(all.length);
+    eq.dispose(); assets.dispose(); assets.dispose(); expect(freed.size).toBe(all.length);
+    expect(assets.stats).toMatchObject({ textures: 0, materials: 0, geometries: 0, texturesDisposed: textures, materialsDisposed: materials, geometriesDisposed: geometries, disposed: true }); expect(() => assets.geometry('panel')).toThrow();
+  });
+  it('同一組 uniform 共用一份資產，釋放後重新建立', () => {
+    const U = uniforms(), a = sharedAssets(U, canvases([])); expect(sharedAssets(U)).toBe(a); expect(sharedAssets(uniforms(), canvases([]))).not.toBe(a); a.dispose(); expect(sharedAssets(U, canvases([]))).not.toBe(a);
+  });
+  it('畫質只開關細微凹凸，不影響顏色、粗糙度與陰影', () => {
+    const { assets, eq } = rig(), m = assets.material('walkway'), v = m.version, { bumpMap, map, roughnessMap } = m; expect(bumpMap).not.toBeNull();
+    assets.setDetail(false); expect([m.bumpMap, m.map, m.roughnessMap, m.version]).toEqual([null, map, roughnessMap, v + 1]); assets.setDetail(false); expect(m.version).toBe(v + 1); assets.setDetail(true); expect(m.bumpMap).toBe(bumpMap);
+    for (const k of ['panels', 'pontoons', 'walkways', 'inverters', 'acbs']) { expect(eq.meshes[k].castShadow, k).toBe(true); expect(eq.meshes[k].customDepthMaterial).toBe(assets.material('depth')); }
+  });
+  it('幾何資料完整：沒有 NaN，UV 齊全，模組每一面都朝外', () => {
+    const { assets } = rig(); for (const [k, g] of assets.geometries) for (const a of ['position', 'normal', 'uv']) { expect(g.attributes[a], `${k} ${a}`).toBeDefined(); expect([...g.attributes[a].array].every(Number.isFinite), `${k} ${a}`).toBe(true); }
+    const g = assets.geometry('panel').toNonIndexed(), P = g.attributes.position, V = i => new THREE.Vector3().fromBufferAttribute(P, i); for (let i = 0; i < P.count; i += 3) { const [a, b, c] = [V(i), V(i + 1), V(i + 2)], out = b.clone().sub(a).cross(c.clone().sub(a)); expect(out.dot(a.add(b).add(c))).toBeGreaterThan(0); }
+    g.computeBoundingBox(); expect(g.boundingBox.max.x - g.boundingBox.min.x).toBeCloseTo(MOD.w, 5);
+    for (const t of TILES) for (const u of [0, .5, 1]) { const [x, y] = tileUV(t, u, u), i = TILES.indexOf(t); expect(Math.floor(x * 4)).toBe(i % 4); expect(Math.floor((1 - y) * 4)).toBe(i / 4 | 0); }
+  });
+  it('著色器：插入點都存在，乾濕判斷使用浮台處的水面高度', () => {
+    const { assets } = rig(), build = k => { const { vertexShader, fragmentShader } = THREE.ShaderLib.standard, s = { uniforms: {}, vertexShader, fragmentShader }; assets.material(k).onBeforeCompile(s); return s; };
+    for (const k of ['panel', 'pontoon', 'walkway', 'equipment', 'steel']) { const s = build(k); expect(s.vertexShader).toContain('vWet=bw.w-transformed.y'); expect(s.vertexShader).toContain('vec3 objectNormal=qrot'); expect(s.vertexShader).not.toMatch(/#include <(begin_vertex|beginnormal_vertex)>/); expect(s.fragmentShader).toContain('float cd=floor'); }
+    for (const k of ['pontoon', 'walkway']) { const f = build(k).fragmentShader; expect(f.indexOf('float wet=')).toBeGreaterThan(0); expect(f.indexOf('roughnessFactor=mix(')).toBeGreaterThan(f.indexOf('float wet=')); } expect(build('walkway').vertexShader).toContain('vMapUv*=iScl.xz');
+    const v = { blkData: new Float32Array(BLOCKS * 8), blkTex: {}, Q: new THREE.Quaternion(), tmp: new THREE.Vector3() }, s = new Sim(); View.prototype.sync.call(v, s, 1.5);
+    for (const b of [0, 200, BLOCKS - 1]) { expect(v.blkData[b * 4 + 3]).toBeCloseTo(evaluateWaveHeight(s.x[b], s.z[b], 1.5, .03), 6); expect(v.blkData[b * 4 + 1]).toBeCloseTo(v.blkData[b * 4 + 3], 6); }
+    expect(buoyHeight(.2, lines[0])).toBe(.2); expect(buoyHeight(-9, lines[0])).toBeCloseTo(-3.8, 9);
   });
 });
 
