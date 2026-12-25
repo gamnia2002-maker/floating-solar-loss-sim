@@ -2,21 +2,23 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MOD, PX, PZ, UGX, UGZ, PER, BX, BZ, BLOCKS, MODS, HW, HD, ISL, POND, GY, PAD, MANHOLE, DOCK, blocks, lines, inverters, acbs, station, trunks, modLocal, pondOut, rng, modName, unitName } from './plant.js';
+import { Atmosphere, moodFor } from './atmosphere.js';
+import { Water, evaluateWaveHeight } from './water.js';
 
 const V3 = THREE.Vector3, C = c => new THREE.Color(c), R = rng(77), UP = new V3(0, 1, 0);
-const U = { t: { value: 0 }, storm: { value: 0 }, xray: { value: 0 }, amp: { value: .03 }, wind: { value: new THREE.Vector2(.6, .8) }, sun: { value: new V3(-.42, .62, .55).normalize() }, mark: { value: 1 }, blk: { value: null }, crack: { value: null }, level: { value: 0 }, flash: { value: 0 } };
-// CPU 與水面著色器共用同一組波形
-const WV = [[.11, .07, .9, .5], [-.05, .16, 1.3, .3], [.19, -.11, 1.7, .2]];
-export const wave = (x, z, t, a) => { let y = 0; for (const [k, l, w, m] of WV) y += Math.sin(x * k + z * l + t * w) * m; return y * a; };
+const U = { t: { value: 0 }, storm: { value: 0 }, xray: { value: 0 }, amp: { value: .03 }, wind: { value: new THREE.Vector2(.6, .8) }, sun: { value: new V3() }, mark: { value: 1 }, blk: { value: null }, crack: { value: null }, level: { value: 0 }, flash: { value: 0 } };
+// 浮台浮力與水面著色器共用 water.js 的 WAVE_LAYERS
+export const wave = evaluateWaveHeight;
 
-// 畫質三段：只調整解析度、陰影貼圖尺寸與火焰煙霧的粒子數。
+// 畫質三段：只調整解析度、陰影貼圖尺寸、火焰煙霧的粒子數，以及水面細波（chop）、雲層細節（clouds）與水面雲影（refl）。
 // 波浪、彈簧連動、火光 PointLight、46 m 墜落、颱風斜雨與真實陰影在任何檔位都不可關閉
 // bias 與 normalBias 隨貼圖解析度放大，避免低解析度陰影出現條紋
 export const QUALITY = {
-  high: { dpr: 2, shadow: 2048, particles: 1, bias: -.0006, normalBias: .05 },
-  balanced: { dpr: 1.5, shadow: 1024, particles: .75, bias: -.0008, normalBias: .12 },
-  low: { dpr: 1, shadow: 512, particles: .4, bias: -.0012, normalBias: .25 },
+  high: { dpr: 2, shadow: 2048, particles: 1, bias: -.0006, normalBias: .05, chop: 7, clouds: 5, refl: true },
+  balanced: { dpr: 1.5, shadow: 1024, particles: .75, bias: -.0008, normalBias: .12, chop: 5, clouds: 4, refl: true },
+  low: { dpr: 1, shadow: 512, particles: .4, bias: -.0012, normalBias: .25, chop: 4, clouds: 3, refl: false },
 };
+const BIAS_ELEV = Math.tan(41.8 * Math.PI / 180); // 上面的 bias 以太陽仰角 41.8 度校準，仰角越低要等比放大
 
 // ---- 幾何小工具 ----
 function loft(rings) { // rings: [寬, 深, y, 切角]
@@ -85,9 +87,6 @@ function inst(geo, mat, items, shadow) { // items: [塊, x,y,z, sx,sy,sz]
   const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.receiveShadow = true; if (shadow) { m.castShadow = true; m.customDepthMaterial = depthMat(); } m.st = st; return m;
 }
 
-const NOISE = `float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);} float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);} float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*vn(p);p=p*2.03+7.1;a*=.5;}return s;}
-vec3 skyc(vec3 d,float storm){ float y=max(d.y,0.); vec3 c=mix(vec3(.74,.84,.90),vec3(.20,.43,.70),pow(y,.52)); vec3 s=mix(vec3(.46,.50,.52),vec3(.20,.24,.28),pow(y,.6)); return mix(c,s,storm); }`;
-
 export class View {
   constructor(canvasEl, quality) {
     const r = this.r = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: true, powerPreference: 'high-performance' });
@@ -96,26 +95,24 @@ export class View {
     this.ctl = new OrbitControls(this.cam, canvasEl); Object.assign(this.ctl, { enableDamping: true, dampingFactor: .09, minDistance: 9, maxDistance: 620, maxPolarAngle: 1.52, zoomSpeed: 1.1, screenSpacePanning: false }); this.ctl.addEventListener('start', () => { this.fly = null; this.moved = 1; });
     this.blkData = new Float32Array(BLOCKS * 8); this.blkTex = new THREE.DataTexture(this.blkData, BLOCKS, 2, THREE.RGBAFormat, THREE.FloatType); this.blkTex.needsUpdate = true; U.blk.value = this.blkTex; U.crack.value = tex(crackTex(), 0, false); U.crack.value.wrapS = U.crack.value.wrapT = THREE.RepeatWrapping;
     this.stormT = 0; this.picks = []; this.labels = []; this.Q = new THREE.Quaternion(); this.tmp = new V3();
-    this.sky(); this.light(); this.ground(); this.water(); this.arrays(); this.moor(); this.cable(); this.shore(); this.fx(); this.setQuality(quality); this.view('all', 1);
+    this.atmo = new Atmosphere(r, this.scene, U); this.light(); this.ground(); this.sea = new Water(r, this.scene, U, this.atmo.uniforms); this.arrays(); this.moor(); this.cable(); this.shore(); this.fx(); this.setQuality(quality); this.view('all', 1); this.lit(true);
+    canvasEl.addEventListener('webglcontextrestored', () => { this.atmo.invalidate(); r.shadowMap.needsUpdate = true; });
   }
   // 即時切換畫質：不碰模擬狀態與鏡頭
   setQuality(tier) {
-    const k = QUALITY[tier] ? tier : 'high', q = QUALITY[k], s = this.sun.shadow; this.quality = k; this.particleScale = q.particles; this.r.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, q.dpr)); this.pointScale();
+    const k = QUALITY[tier] ? tier : 'high', q = QUALITY[k], s = this.sun.shadow; this.quality = k; this.particleScale = q.particles; this.r.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, q.dpr)); this.pointScale(); this.atmo?.setQuality(q.clouds); this.sea?.setQuality(q.chop, q.refl);
     s.mapSize.set(q.shadow, q.shadow); s.bias = q.bias; s.normalBias = q.normalBias; if (s.map) { s.map.dispose(); s.map = null; } this.r.shadowMap.enabled = true; this.r.shadowMap.needsUpdate = true; this.dirty(); // 丟棄舊貼圖，下一幀以新尺寸重建
   }
   add(g, m, s = 1) { const o = new THREE.Mesh(g, m); if (s) o.castShadow = o.receiveShadow = true; this.scene.add(o); return o; }
-  sky() {
-    const m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { t: U.t, storm: U.storm, sun: U.sun, flash: U.flash }, vertexShader: 'varying vec3 d; void main(){d=position; vec4 p=projectionMatrix*mat4(mat3(modelViewMatrix))*vec4(position,1.); gl_Position=p.xyww;}', fragmentShader: `varying vec3 d; uniform float t,storm,flash; uniform vec3 sun; ${NOISE}
-      void main(){ vec3 n=normalize(d); vec3 c=skyc(n,storm); float y=max(n.y,.0); vec2 p=n.xz/(y+.13); float a=fbm(p*.75+t*.006*(1.+storm*9.)), b=fbm(p*1.9-t*.01*(1.+storm*9.)); float k=smoothstep(mix(.50,.26,storm),mix(.86,.62,storm),a*.75+b*.35)*smoothstep(.0,.16,n.y);
-      c=mix(c,mix(vec3(.98),mix(vec3(.42,.45,.48),vec3(.15,.17,.20),b*1.3),storm),k*.9); float s=max(dot(n,sun),0.); c+=(1.-storm)*(vec3(1.,.93,.78)*pow(s,900.)*6.+vec3(1.,.86,.62)*pow(s,14.)*.16); c+=flash*.8; gl_FragColor=vec4(c,1.);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-      }` });
-    const s = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), m); s.frustumCulled = false; s.renderOrder = -10; const es = new THREE.Scene(); m.toneMapped = false; es.add(s); const pm = new THREE.PMREMGenerator(this.r); this.scene.environment = pm.fromScene(es, 0, .1, 10).texture; m.toneMapped = true; this.scene.add(s);
+  light() { // 顏色與強度由 lit() 依天候設定
+    const s = this.sun = new THREE.DirectionalLight(); s.castShadow = true; const c = s.shadow.camera; c.left = -128; c.right = 128; c.top = 128; c.bottom = -128; c.near = 60; c.far = 520; this.scene.add(s, s.target); this.hemi = new THREE.HemisphereLight(); this.amb = new THREE.AmbientLight(); this.scene.add(this.hemi, this.amb);
+    this.fl = new THREE.PointLight(0xff7a1e, 0, 60, 1.6); this.scene.add(this.fl); this.shadowSun = new V3();
   }
-  light() {
-    const s = this.sun = new THREE.DirectionalLight(0xfff1dc, 3.1); s.position.copy(U.sun.value).multiplyScalar(260); s.castShadow = true; const c = s.shadow.camera; c.left = -128; c.right = 128; c.top = 128; c.bottom = -128; c.near = 60; c.far = 520; this.scene.add(s, s.target); this.hemi = new THREE.HemisphereLight(0xcfe4f2, 0x5d6a55, .3); this.scene.add(this.hemi);
-    this.fl = new THREE.PointLight(0xff7a1e, 0, 60, 1.6); this.scene.add(this.fl);
+  // 把目前天候套用到太陽、半球光、環境光、反射與霧。閃電只加在補光，不改變太陽方向
+  lit(settled) {
+    const s = this.atmo.s, f = U.flash.value, d = U.sun.value, L = this.sun; L.color.setRGB(...s.sun); L.intensity = s.sunI; L.position.copy(d).multiplyScalar(260); L.shadow.bias = QUALITY[this.quality].bias * Math.max(1, BIAS_ELEV * Math.hypot(d.x, d.z) / d.y);
+    this.hemi.color.setRGB(...s.hemiSky); this.hemi.groundColor.setRGB(...s.hemiGround); this.hemi.intensity = s.hemiI + f * 1.6; this.amb.intensity = s.amb + f * .5; this.scene.environmentIntensity = s.envI + f * .4; for (const m of this.glass) m.envMapIntensity = s.envI * 1.4 + f * .5; this.atmo.fog(this.scene.fog);
+    if (settled || this.shadowSun.dot(d) < .9999) { this.shadowSun.copy(d); this.r.shadowMap.needsUpdate = true; } // 太陽每移動約 0.8 度才重算一次陰影
   }
   outline(o) { const { hx, hz, r } = POND, R2 = Math.max(.5, r + o), P = []; [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]].forEach(([sx, sz, q]) => { for (let i = 0; i <= 14; i++) { const a = (q + i / 14) * Math.PI / 2; P.push([sx * (hx - r) + Math.cos(a) * R2, sz * (hz - r) + Math.sin(a) * R2]); } }); return P; }
   ring(o1, y1, o2, y2, mat, uv = .1) {
@@ -136,24 +133,10 @@ export class View {
     // 遠山
     const hp = [], N = 90; for (let i = 0; i < N; i++) { const a = i / N * 6.2832, b = (i + 1) / N * 6.2832, H = q => 24 + 66 * Math.max(0, Math.sin(q * 2.1 + 1)) * (.6 + .4 * Math.sin(q * 9)) + 14 * Math.sin(q * 23) ** 2, p = (q, h) => [Math.cos(q) * 1250, h, Math.sin(q) * 1250]; hp.push(...p(a, -4), ...p(b, -4), ...p(a, H(a)), ...p(b, -4), ...p(b, H(b)), ...p(a, H(a))); } const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(hp, 3)); hg.computeVertexNormals(); this.scene.add(new THREE.Mesh(hg, new THREE.MeshBasicMaterial({ color: 0x7f97a0, side: THREE.DoubleSide })));
   }
-  water() {
-    const g = new THREE.PlaneGeometry(POND.hx * 2 + 6, POND.hz * 2 + 6, 120, 96).rotateX(-Math.PI / 2);
-    const m = new THREE.ShaderMaterial({ transparent: true, uniforms: { t: U.t, storm: U.storm, xray: U.xray, amp: U.amp, wind: U.wind, sun: U.sun, level: U.level, flash: U.flash },
-      vertexShader: `uniform float t,amp,level; varying vec3 w; void main(){ vec3 p=position; p.y=level+amp*(${WV.map(([k, l, q, a]) => `sin(p.x*${k.toFixed(3)}+p.z*${l.toFixed(3)}+t*${q.toFixed(3)})*${a.toFixed(2)}`).join('+')}); w=p; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
-      fragmentShader: `uniform float t,storm,xray,flash; uniform vec2 wind; uniform vec3 sun; varying vec3 w; ${NOISE}
-      float H(vec2 p){ vec2 a=wind*t; return vn(p*.55-a*.5)*.55+vn(p*1.35+vec2(a.y,-a.x)*.35-a*.7)*.28+vn(p*3.1-a*1.2)*.12; }
-      void main(){ vec3 v=cameraPosition-w; float dist=length(v); v/=dist; float e=.06+dist*.0016, k=mix(.26,.85,storm)/(1.+dist*.011); float h=H(w.xz); vec3 n=normalize(vec3(-(H(w.xz+vec2(e,0.))-h)/e*k,1.,-(H(w.xz+vec2(0.,e))-h)/e*k));
-      float f=.03+.97*pow(1.-max(dot(n,v),0.),5.); f=min(f,.86); vec3 r=reflect(-v,n); r.y=abs(r.y); vec3 deep=mix(vec3(.060,.150,.140),vec3(.085,.115,.105),storm); vec3 c=mix(deep*(1.+.35*(h-.5)),skyc(r,storm),f); float s=max(dot(r,sun),0.); c+=(1.-storm)*vec3(1.,.93,.8)*(pow(s,420.)*3.5+pow(s,40.)*.10);
-      float cap=smoothstep(.60,.80,fbm(w.xz*.33-wind*t*.35))*smoothstep(.62,.80,h)*storm; c=mix(c,vec3(.72,.77,.78),cap*.7); c+=flash*.25; gl_FragColor=vec4(c,mix(.965,.30,xray));
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-      }` });
-    const o = this.wat = new THREE.Mesh(g, m); o.renderOrder = 2; o.frustumCulled = false; this.scene.add(o); const f = this.flood = new THREE.Mesh(new THREE.PlaneGeometry(1500, 1500, 150, 150).rotateX(-Math.PI / 2), m); f.renderOrder = 2; f.visible = false; f.frustumCulled = false; this.scene.add(f);
-  }
   arrays() {
     const at = tex(moduleAtlas()); const mg = new THREE.BoxGeometry(MOD.w, MOD.t, MOD.d), uv = mg.attributes.uv, nr = mg.attributes.normal;
     for (let i = 0; i < uv.count; i++) { const y = nr.getY(i), u = uv.getX(i), v = uv.getY(i); if (y > .5) uv.setXY(i, u, .5 + v * .5); else if (y < -.5) uv.setXY(i, u * .5, .25 + v * .25); else uv.setXY(i, .8 + u * .02, .1 + v * .02); }
-    mg.rotateX(MOD.tilt); this.modGeo = mg; this.modMat = new THREE.MeshStandardMaterial({ map: at, roughness: .16, metalness: .12, envMapIntensity: .85 });
+    mg.rotateX(MOD.tilt); this.modGeo = mg; this.modMat = new THREE.MeshStandardMaterial({ map: at, roughness: .14, metalness: .12 });
     const mods = [], fl = [], wk = [], tr = [], br = [];
     blocks.forEach((B, b) => {
       for (let k = 0; k < 12; k++) { const [x, z] = modLocal(k); mods.push([b, x, .62, z - .12]); fl.push([b, x, 0, z - .12]); wk.push([b, x, 0, z + .74, 2.26, 1, .5]); }
@@ -176,7 +159,7 @@ export class View {
     const EM = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .1 })); this.mInv = inst(ig, EM, inverters.map(v => [v.b, v.lx, 0, v.lz]), 1); this.mAcb = inst(ag, EM, acbs.map(v => [v.b, v.lx, 0, v.lz]), 1);
     this.scene.add(this.mMod, this.mFlt, this.mWalk, this.mTray, this.mBar, this.mInv, this.mAcb);
     // 脫落模組
-    this.lMax = 1600; this.mLoose = new THREE.InstancedMesh(mg, new THREE.MeshStandardMaterial({ map: at, roughness: .25, envMapIntensity: .8 }), this.lMax); this.mLoose.count = 0; this.mLoose.frustumCulled = false; this.mLoose.castShadow = true; this.scene.add(this.mLoose);
+    this.lMax = 1600; const lm = new THREE.MeshStandardMaterial({ map: at, roughness: .25 }); this.glass = [this.modMat, lm]; this.atmo.receive(...this.glass); this.mLoose = new THREE.InstancedMesh(mg, lm, this.lMax); this.mLoose.count = 0; this.mLoose.frustumCulled = false; this.mLoose.castShadow = true; this.scene.add(this.mLoose);
   }
   moor() {
     this.mLine = new THREE.InstancedMesh(new THREE.CylinderGeometry(.045, .045, 1, 6).translate(0, .5, 0), new THREE.MeshStandardMaterial({ roughness: .8 }), lines.length); this.mLine.frustumCulled = false; lines.forEach((l, i) => this.mLine.setColorAt(i, C(0xc9b26a))); this.scene.add(this.mLine);
@@ -243,6 +226,7 @@ export class View {
   }
   mark(T) { this.aim.visible = !!T; if (T) { this.aim.position.set(T.x, (T.y || 0) + .15, T.z); this.aimT = 0; } }
   // ---- 事故演出 ----
+  weather(inc, p) { this.atmo.set(...moodFor(inc, p, this.stormT)); }
   drop(P, T, hit) {
     if (this.obj) this.scene.remove(this.obj); const s = Math.cbrt(P.mass) * .13, k = P.shape, g = k === 'boat' ? this.boatGeo.clone() : k === 'barge' ? merge([[loft([[3, 7, -.3, .3], [3.4, 7.6, .8, .4]]), '#a4572e'], [box(1.6, 1.4, 1.6, 0, 1.5, 2), '#e9ece9']]) : k === 'log' ? merge([[new THREE.CylinderGeometry(.24, .32, 5, 9).rotateZ(Math.PI / 2), '#6b4d33'], [new THREE.CylinderGeometry(.06, .1, 1.1, 6).rotateX(.7).translate(1, .3, .4), '#6b4d33']]) : k === 'drone' ? merge([[box(.6, .2, .4), '#2b3033'], ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].flatMap(([a, b]) => [[box(.08, .05, .75).rotateY(a * b * .78).translate(a * .4, .03, b * .4), '#59636a'], [cyl(.34, .02, a * .62, .12, b * .62, 16), '#c9ced1']])]) : k === 'beam' ? merge([[box(4.6 * s / .9, .08, .4), '#b5492a'], [box(4.6 * s / .9, .4, .08), '#b5492a'], [box(4.6 * s / .9, .08, .4, 0, .24, 0), '#b5492a'], [box(4.6 * s / .9, .08, .4, 0, -.24, 0), '#b5492a']]) : merge([[box(1.5 * s, 1.1 * s, 1 * s), '#c9402a'], [box(1.55 * s, .12 * s, 1.05 * s, 0, .45 * s, 0), '#2b3033']]);
     const o = this.obj = this.add(g, this.vcMat); const y1 = T.kind === 'station' ? 5 : T.kind === 'bank' ? GY + .4 : T.kind === 'water' ? -1.2 : .85; if (P.mode === 'fall') this.objA = { f: u => { o.position.set(T.x, y1 + 46 * (1 - u * u), T.z); o.rotation.set((1 - u) * 2, .5, (1 - u) * 1.5); }, d: .85, t: 0 }; else { const h = hit, off = k === 'barge' ? 3.9 : k === 'boat' ? 2.4 : .4; this.objA = { f: u => { const d = 24 * (1 - u) + off; o.position.set(h.px + h.nx * d, k === 'log' ? 0 : .1, h.pz + h.nz * d); o.rotation.y = h.nx ? Math.PI / 2 : 0; if (k === 'log') o.rotation.y += Math.PI * 0; }, d: 2, t: 0 }; } this.objA.f(0); return this.objA.d;
@@ -284,9 +268,9 @@ export class View {
   // ---- 每幀 ----
   frame(sim, dt, t, moving) {
     U.t.value = t; const k = 1 - Math.exp(-dt * 1.6); U.storm.value += (this.stormT - U.storm.value) * k; U.xray.value += ((this.xray ? 1 : 0) - U.xray.value) * Math.min(1, dt * 6); U.amp.value = .035 + U.storm.value * .32; U.level.value = sim.level; const S = U.storm.value; U.wind.value.set(sim.dir[0], sim.dir[1]);
-    this.sun.intensity = 3.1 * (1 - S * .86); this.hemi.intensity = .3 + S * .7; this.scene.environmentIntensity = .62 - S * .22; const f = this.scene.fog; f.color.setRGB(.55 - S * .28, .67 - S * .36, .73 - S * .40); f.near = 320 - S * 120; f.far = 1700 - S * 850; this.rain.visible = this.rainOn && S > .25; if (this.rain.visible) { const u = this.rain.material.uniforms; u.a.value = Math.min(.42, S * .45); u.c.value.copy(this.cam.position).lerp(this.ctl.target, .35); u.s.value = Math.min(260, Math.max(40, this.cam.position.distanceTo(this.ctl.target) * 1.1)); }
+    this.lit(this.atmo.update(dt, S, sim.dir)); this.sea.update(dt, S, sim.dir); this.rain.visible = this.rainOn && S > .25; if (this.rain.visible) { const u = this.rain.material.uniforms; u.a.value = Math.min(.42, S * .45); u.c.value.copy(this.cam.position).lerp(this.ctl.target, .35); u.s.value = Math.min(260, Math.max(40, this.cam.position.distanceTo(this.ctl.target) * 1.1)); }
     if (this.fly) { const F = this.fly; F.u = Math.min(1, F.u + dt / 1.1); const e = F.u * F.u * (3 - 2 * F.u); this.cam.position.lerpVectors(F.p0, F.p, e); this.ctl.target.lerpVectors(F.t0, F.t, e); if (F.u >= 1) this.fly = null; } const g = this.ctl.target; g.x = Math.max(-170, Math.min(170, g.x)); g.z = Math.max(-150, Math.min(170, g.z)); g.y = Math.max(-3, Math.min(12, g.y)); this.ctl.update(); if (this.cam.position.y < 2.4) this.cam.position.y = 2.4;
-    this.sync(sim, t); this.fc = (this.fc || 0) + 1; if (this.need || moving && this.fc % 4 === 0) { this.states(sim); this.loose_(sim); this.r.shadowMap.needsUpdate = true; } this.lines_(sim); if (this.need || moving || this.fc % 10 === 0) this.cables_(sim); this.flood.visible = sim.level > GY + .32; this.wat.visible = !this.flood.visible; this.need = 0; this.boat.position.y = wave(this.boat.position.x, this.boat.position.z, t, U.amp.value) + sim.level; 
+    this.sync(sim, t); this.fc = (this.fc || 0) + 1; if (this.need || moving && this.fc % 4 === 0) { this.states(sim); this.loose_(sim); this.r.shadowMap.needsUpdate = true; } this.lines_(sim); if (this.need || moving || this.fc % 10 === 0) this.cables_(sim); this.sea.setFlooded(sim.level > GY + .32); this.need = 0; this.boat.position.y = wave(this.boat.position.x, this.boat.position.z, t, U.amp.value) + sim.level; 
     // 火與煙
     const [wx, wz] = sim.dir, V = sim.phase === 'fire' ? sim.fV : 4, src = []; if (sim.phase === 'fire' && !sim.done) for (const m of sim.active) { const [lx, lz] = modLocal(m % 12); src.push([m / 12 | 0, lx, lz]); } let cx = 0, cz = 0, cn = 0; const em = Math.min(16, src.length * .7 + (src.length ? 1 : 0)); for (let i = 0; i < em; i++) { const q = src[Math.random() * src.length | 0], p = this.bpos(q[0], q[1] + (Math.random() - .5) * 1.8, .5, q[2] + (Math.random() - .5)); cx += p.x; cz += p.z; cn++; this.emit(this.pf, p.x, p.y, p.z, { l: .5 + Math.random() * .5, v: 2 + Math.random() * 2.5, s: 1.5 + Math.random() * 1.2 }); if (i % 2 === 0) this.emit(this.ps, p.x, p.y + 1.6, p.z, { l: 4 + Math.random() * 3, v: 2.1 + Math.random() * 1.4, s: 2.2, o: .62, g: .06 + Math.random() * .08 }); }
     const spot = (x, y, z, r, big) => { this.emit(this.pf, x + (Math.random() - .5) * r, y, z + (Math.random() - .5) * r, { l: .6 + Math.random() * .6, v: 2.5 + Math.random() * 3, s: big }); if (Math.random() < .35) this.emit(this.ps, x + (Math.random() - .5) * r, y + 2, z, { l: 5 + Math.random() * 3, v: 3, s: 2.6, o: .62, g: .06 }); cx += x; cz += z; cn++; }; if (this.fireHold > 0) { this.fireHold -= dt; for (const k in sim.stFire) { const s = station[k]; for (let i = 0; i < 2; i++) spot(s.x, GY + 2.4, s.z, 2.6, 2.6); } sim.trunk.forEach((T, i) => { if (T.burn && this.cab[i].cut) { const p = this.cab[i].cut; spot(p.x, .4, p.z + (Math.random() - .5) * 9, 1, 1.3); } }); }
@@ -298,4 +282,5 @@ export class View {
   clear() { if (this.obj) { this.scene.remove(this.obj); this.obj = null; } this.objA = null; this.fireHold = 0; for (const p of [this.pf, this.ps]) p.L.forEach(q => q.a = q.l + 1); this.dirty(); }
   shot(sim, t, w = 1200, h = 720) { const r = this.r, pr = r.getPixelRatio(), s = r.getSize(new THREE.Vector2()), a = this.cam.aspect, fov = this.cam.fov; r.setPixelRatio(1); this.size(w, h); if (a < 1) { this.cam.fov = 30; this.cam.updateProjectionMatrix(); } const am = this.aim.visible; this.need = 1; this.frame(sim, 0, t, false); const u = r.domElement.toDataURL('image/jpeg', .86); this.cam.fov = fov; this.aim.visible = am; r.setPixelRatio(pr); this.size(s.x, s.y); this.need = 1; this.frame(sim, 0, t, false); return u; }
   setMark(v) { U.mark.value = v ? 1 : 0; this.dirty(); }
+  dispose() { this.sea.dispose(); this.atmo.dispose(); this.ctl.dispose(); this.r.dispose(); }
 }

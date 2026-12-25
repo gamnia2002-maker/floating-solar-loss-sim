@@ -117,6 +117,27 @@ test.describe('桌機 1440x900', () => {
     expect((await debug(page)).shadowsEnabled).toBe(true);
   });
 
+  test('預設晴朗午後，連續切換 20 次事故不洩漏環境貼圖', async ({ page }) => {
+    test.setTimeout(600000); await page.setViewportSize({ width: 960, height: 600 }); // 縮小畫面，讓沒有 GPU 的環境也能在時限內跑完
+    await page.addInitScript(() => { window.__lost = 0; addEventListener('webglcontextlost', () => window.__lost++, true); }); // 這個事件不會冒泡，用擷取階段監聽
+    await open(page, 'low');
+    expect(await debug(page)).toMatchObject({ atmosphereMode: 'clearAfternoon', waterShaderActive: true, skyShaderActive: true, activeEnvTargets: 1, pmremRebuilds: 1, pmremDisposals: 0 });
+    const textures = () => page.evaluate(() => window.__fpv.view.r.info.memory.textures), modes = new Set(); let first = 0;
+    for (let i = 0; i < 20; i++) {
+      const before = await debug(page), inc = INCIDENTS[i % INCIDENTS.length];
+      await fireAt(page, inc); modes.add((await debug(page)).atmosphereMode);
+      await expect.poll(async () => (await debug(page)).pmremRebuilds, { message: `第 ${i + 1} 次切換 ${inc}` }).toBeGreaterThan(before.pmremRebuilds);
+      const d = await debug(page); expect(d.activeEnvTargets).toBeLessThanOrEqual(1); expect(d.pmremDisposals).toBeGreaterThanOrEqual(Math.max(0, d.pmremRebuilds - 1));
+      if (i === INCIDENTS.length - 1) first = await textures();
+    }
+    expect(modes.size).toBe(INCIDENTS.length); expect(modes.has('clearAfternoon')).toBe(false);
+    expect(await textures()).toBeLessThanOrEqual(first + 3); // 第二輪之後 GPU 貼圖數量不再成長
+    await page.locator('#reset').evaluate(e => e.click()); await expect.poll(async () => (await debug(page)).atmosphereMode).toBe('clearAfternoon');
+    const d = await debug(page); expect(d).toMatchObject({ waterShaderActive: true, skyShaderActive: true, shadowsEnabled: true, fireLightPresent: true });
+    expect(d.pmremRebuilds).toBeGreaterThan(20); expect(d.activeEnvTargets).toBeLessThanOrEqual(1); expect(d.pmremDisposals).toBeGreaterThanOrEqual(Math.max(0, d.pmremRebuilds - 1));
+    expect(await page.evaluate(() => window.__lost)).toBe(0); expect(problems).toEqual([]);
+  });
+
   test('離線重載仍可完整運行', async ({ page, context }) => {
     await open(page, 'low');
     await expect(page.locator('#offline-badge')).toBeVisible();
