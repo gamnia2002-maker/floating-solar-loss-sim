@@ -123,12 +123,29 @@ export function shadowFit(plant, sun) {
 }
 
 // ---- 場景標籤 ----
+export const LABEL_H = 23, LABEL_GAP = 4; // 標籤高度與彼此的最小間距（像素）
+// 投影後的分離偏移。items 依優先順序排列，每個都是 { x, y, w }：錨點的水平位置、標籤底邊與寬度
+// 沒有重疊的標籤維持原位。重疊時先左右平移到剛好讓開的位置，平移不超過半個標籤，引線才指得到原本的錨點；仍放不下才往上移一列
+// 回傳 dx（右移）與 up（上移）
+export function spreadLabels(items) {
+  const put = [], over = v => Math.max(0, v + LABEL_GAP - 1e-6);
+  return items.map(({ x, y, w }) => {
+    const side = Math.max(0, w / 2 - 8), l0 = x - w / 2, slides = [0, ...put.flatMap(q => [q.l + q.w + LABEL_GAP - l0, q.l - LABEL_GAP - w - l0])].filter(d => Math.abs(d) <= side).sort((a, b) => Math.abs(a) - Math.abs(b)); let best = null;
+    for (let k = 0; k < 6 && best?.hit !== 0; k++) for (const dx of slides) {
+      const up = k * (LABEL_H + LABEL_GAP), l = l0 + dx, b = y - up; let hit = 0;
+      for (const q of put) hit += over(Math.min(l + w, q.l + q.w) - Math.max(l, q.l)) * over(Math.min(b, q.b) - Math.max(b, q.b) + LABEL_H);
+      if (!best || hit < best.hit) best = { dx, up, hit, l, b, w }; if (!hit) break;
+    }
+    put.push(best); return { dx: best.dx, up: best.up };
+  });
+}
 // t 為中文原文，由介面依語系翻譯。s 為浮島與電站等固定顯示的標籤，max 為顯示距離，x 表示只在透視水下時顯示
+// s 與 g 都是全景會看到的標籤，介面以 spreadLabels() 讓它們互不重疊
 export function sceneLabels(plant, works = shoreWorks(plant)) {
   const { ISL, DOCK, PAD, POND, stations, inverters, acbs, lines } = plant, many = stations.length > 1, pads = stationPads(plant), front = ISL[frontIsland(plant)], L = [];
   ISL.forEach(I => L.push({ t: `浮島 ${I.n}`, p: [I.x, 3, I.z], s: 1 })); pads.forEach((q, i) => L.push({ t: many ? `PV Station ${i + 1}` : 'PV Station', p: [q.x, 8.5, q.z], s: 1 }));
   const lane = works.manholes.reduce((a, m) => Math.abs(m.x - front.x) < Math.abs(a.x - front.x) ? m : a);
-  L.push({ t: '浮式交流電纜', p: [lane.x, 1.5, front.z] }, { t: '維修碼頭', p: [DOCK.x, 3, DOCK.z] }, { t: '電網併接點', p: [works.taps[0], 14, works.poleZ], max: 150 });
+  L.push({ t: '浮式交流電纜', p: [lane.x, 1.5, front.z], g: 1 }, { t: '維修碼頭', p: [DOCK.x, 3, DOCK.z], g: 1 }, { t: '電網併接點', p: [works.taps[0], 14, works.poleZ], max: 150 });
   for (const S of stations) for (const k in S) L.push({ t: S[k].name, p: [S[k].x, 5.6, S[k].z], max: 75 });
   for (const v of [...inverters, ...acbs]) L.push({ t: v.name, p: [v.x, 3, v.z], max: 60 });
   for (const l of [lines[Math.min(3, lines.length - 1)], lines.at(-1)]) L.push({ t: '錨定塊', p: [l.ax, -2.6, l.az], x: 1, max: 300 });

@@ -401,11 +401,40 @@ D(q) = q·d + max(|q·r| / (t × a), |q·u| / t)
 - 實測 GPU 記憶體（`renderer.info.memory`，`small → standard → large → standard → small → standard`）：初次載入 `geometries 92, textures 20` → `small (88, 20)` → `standard (92, 20)` → `large (142, 20)` → `standard (92, 20)` → `small (88, 20)` → `standard (92, 20)`，零持續成長、零 GPU 記憶體洩漏，共用貼圖與材質釋放數為 0。
 - 2026-12-25 Stage R2-B 完整回歸：Playwright 28 項全數通過（既有 25 項加 v4.0 Round 2 新增 3 項），0 失敗，0 略過，耗時 44.3 分鐘。Vitest 再次確認 282／282 全數通過。PR #7 送交複核，尚未合併，也未部署。
 
+## v4.0 第 3 輪：自訂案場編輯器 UI、資產連動與大型案場標籤微調
+
+「案場」分頁位於「事故」與「資產」之間，桌機在左側面板，手機在底部抽屜。預設載入仍是標準案場，草稿與已套用的案場都不寫入瀏覽器儲存空間。
+
+### 草稿與套用
+
+- `app.js` 的 `draft` 是草稿，`plant` 是已套用的案場。範本、滑桿與數值欄位只改 `draft` 並呼叫 `builder()` 更新文字，不碰 3D 場景與模擬。
+- 只有「套用重建案場」與「還原標準案場」會呼叫 `rebuildPlant()`，而且一次操作只呼叫一次。目前已是標準案場時，還原只同步草稿。3D 場景就緒前，套用按鈕停用。
+- 從程式呼叫 `window.__fpv.rebuildPlant()` 時，草稿會同步成新的案場。
+- 滑桿與數值欄位的範圍寫在 `index.html`，單元測試會與 `PLANT_LIMITS` 比對，修改上下限時兩邊要一起改。輸入值會調整到允許範圍與步進，離開欄位時才改寫文字。
+- 三個範本對應 `PLANT_PRESETS`。大型範本按鈕標示 6 MW，以每片 550 W 計算的實際容量為 6.60 MWp，摘要顯示實際值。
+
+### 即時摘要與資產連動
+
+- `builder()` 每次都呼叫 `validatePlantConfig(draft)`。有效時再呼叫 `derivePlantSummary(draft, A)`，`A` 為「資產」分頁目前的規格與單價。
+- `heads()` 結尾會呼叫 `builder()`，所以改單價、改規格、整組套用、載入情境、換案場與切換語系都會更新草稿成本。
+- 超過 12,000 片時，提示直接取自 `validatePlantConfig()` 的 `errors`，依目前語系顯示中文或英文，設備數量改為「不適用」，套用按鈕停用。
+
+### 全景標籤分離
+
+- 大型案場的全景距離較遠，「維修碼頭」與「PV Station 1」只差數公尺的投影距離，文字會疊在一起。
+- `landscape.js` 的 `spreadLabels()` 在投影後處理固定顯示的標籤（`s` 與 `g`）：先左右平移到剛好讓開，平移不超過半個標籤，仍放不下才上移一列。3D 錨點不變，引線以 `--dx` 與 `--up` 指回原本的位置。
+- 沒有重疊的標籤偏移為 0，標準與小型案場的桌機全景不受影響。標籤寬度取實際文字寬度並快取，換案場或語系時重新量測。
+
+### 測試
+
+- `tests/builder.test.mjs`：成本連動、上限提示、欄位範圍、英文翻譯與標籤分離。
+- `tests/e2e.spec.mjs`：名稱以 `v4.0 Round 3` 開頭，桌機 3 項、iPhone 390x844 1 項。可用 `--grep "v4.0 Round 3"` 單獨執行。
+
 ## 離線展示
 
 頁面載入時沒有任何外部網路請求。唯一的外部網址是「模型依據」裡的參考案例，使用者點擊才會開啟。
 
-`sw.js` 目前的快取版本為 `fpv-offline-v6`，預先快取以下檔案：
+`sw.js` 目前的快取版本為 `fpv-offline-v7`，預先快取以下檔案：
 
 - `./`、`index.html`、`thumb.jpg`
 - `app.js`、`assets.js`、`curve.js`、`fields.js`、`plant.js`、`report.js`、`sim.js`、`view.js`
@@ -480,7 +509,8 @@ npm run test:e2e
 ### v4.0：參數化案場（開發中）
 
 - 第 1 輪涵蓋案場設定、設備配線、空間鄰接索引與理賠試算。
-- 第 2 輪涵蓋 3D 場景重建、自動取景、陰影範圍與 GPU 資源釋放。Stage R2-A 與 R2-B 已完成，Vitest 282／282 與完整 Playwright 28／28 全數通過，PR #7 待複核，尚未合併。
+- 第 2 輪涵蓋 3D 場景重建、自動取景、陰影範圍與 GPU 資源釋放。Stage R2-A 與 R2-B 已完成，Vitest 282／282 與完整 Playwright 28／28 全數通過，PR #7 已合併（`b63f514`）。
+- 第 3 輪涵蓋自訂案場編輯器、資產單價連動與大型案場標籤分離，內容見「v4.0 第 3 輪」。
 
 ### 後續候選方向，尚未定案
 
@@ -495,7 +525,8 @@ npm run test:e2e
 | 項目 | 內容 |
 |---|---|
 | 正式版本 | V2：理賠專業化、雙語與匯出，已上線 |
-| 開發中 | v4.0 第 2 輪，分支 `feat/v4-r2-dynamic-3d`（Stage R2-A 驗證通過，待 Stage R2-B 完整回歸） |
+| 開發中 | v4.0 第 3 輪，分支 `feat/v4-r3-builder-ui`（Stage R3-A 驗證通過：Vitest 305／305、新增 Playwright 4／4，待 Stage R3-B 完整回歸） |
+| v4.0 第 2 輪 | 動態 3D 案場重建，PR #7 合併 commit `b63f514` |
 | v4.0 第 1 輪 | 參數化案場核心，PR #6 合併 commit `9f92a5e` |
 | V3 基準 | `main` 的 `2a9d885`，包含第 3 輪進階物理特效與音效 |
 | V3 Round 2 | 設備外觀，PR #4 合併 commit `3d25a51` |

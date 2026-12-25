@@ -1,4 +1,5 @@
-import { DEFAULT_PLANT, PRICES, buildPlant, derivePlantSummary, resolvePlantConfig } from './plant.js';
+import { DEFAULT_PLANT, PLANT_LIMITS, PLANT_PRESETS, PRICES, buildPlant, derivePlantSummary, resolvePlantConfig, validatePlantConfig } from './plant.js';
+import { spreadLabels } from './landscape.js';
 import { Sim } from './sim.js';
 import { ASSETS, FEES, SETS, grade, assetSet, fixAssets, total, kwp, kwac, stringKw, cost } from './assets.js';
 import { INC, OBJ, shown, text, list, fixP } from './fields.js';
@@ -70,7 +71,8 @@ for (const id of ['prm', 'prm2']) { $(id).addEventListener('input', edit); $(id)
 $('dflt').onclick = () => { P[cur] = fixP(cur, {}); save(); form(); stale(); };
 // ---- 資產 ----
 const specOnly = a => JSON.stringify(Object.keys(ASSETS).map(k => ASSETS[k].specs.map(s => a[k][s[0]])));
-function heads() { const dc = kwp(A, plant), ac = kwac(A, plant); $('a1').textContent = `${(dc / 1000).toFixed(2)} MWp`; $('a2').textContent = tr(big(total(A, plant))); $('a3').textContent = tr(`每串 ${stringKw(A).toFixed(1)} kW，直交流比 ${(dc / ac).toFixed(2)}${dc / ac > 1.5 ? '，偏高，日照強時會限制輸出' : ''}${ac > A.tr.kva * plant.stations.length ? '。Inverter 總輸出超過變壓器容量' : ''}`); $('cap').textContent = tr(`${plant.NISL} 座浮島、${plant.MODS.toLocaleString()} 片、${(dc / 1000).toFixed(2)} MWp`); }
+function heads() { const dc = kwp(A, plant), ac = kwac(A, plant); $('a1').textContent = `${(dc / 1000).toFixed(2)} MWp`; $('a2').textContent = tr(big(total(A, plant))); $('a3').textContent = tr(`每串 ${stringKw(A).toFixed(1)} kW，直交流比 ${(dc / ac).toFixed(2)}${dc / ac > 1.5 ? '，偏高，日照強時會限制輸出' : ''}${ac > A.tr.kva * plant.stations.length ? '。Inverter 總輸出超過變壓器容量' : ''}`); $('cap').textContent = tr(capText()); builder(); }
+const capText = () => `${plant.NISL} 座浮島、${plant.MODS.toLocaleString()} 片、${(kwp(A, plant) / 1000).toFixed(2)} MWp`;
 const asum = k => lang === 'en' ? `${tr(A[k].name)}, NT$ ${A[k].price.toLocaleString()}` : `${A[k].name}，${A[k].price.toLocaleString()} 元`;
 function assets() {
   const now = JSON.stringify(A), open = new Set([...document.querySelectorAll('#al details[open]')].map(d => d.id)); $('sets').innerHTML = Object.entries(SETS).map(([k, v]) => `<button class="b${JSON.stringify(assetSet(k)) === now ? ' k' : ''}" data-s="${k}">${tr(v[0])}</button>`).join('');
@@ -84,6 +86,30 @@ function aedit(e) {
   if (ASSETS[k]) { $('as-' + k).textContent = asum(k); $('ag-' + k).value = A[k].g; } for (const b of $('sets').children) b.classList.remove('k'); assetChanged();
 }
 $('al').addEventListener('input', aedit); $('al').addEventListener('change', e => { if (e.target.type === 'number') aedit(e); }); $('sets').onclick = e => { const s = e.target.dataset.s; if (s) { A = assetSet(s); assets(); assetChanged(); } };
+// ---- 自訂案場：滑桿、數值與範本只改 draft。按下「套用重建案場」或「還原標準案場」才呼叫 rebuildPlant() ----
+// rebuild 在 3D 場景就緒後才有值。heads() 每次都會呼叫 builder()，所以資產單價、規格與整組套用的變動會立即反映在草稿成本
+const FIELDS = Object.keys(PLANT_PRESETS.standard), sameCfg = (a, b) => FIELDS.every(k => a[k] === b[k]), write = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
+let draft = { ...plant.config }, rebuild = null;
+function builder(force) { // 正在輸入的數值欄位不改寫，離開欄位（force）時才換成調整後的數值
+  const { ok, errors } = validatePlantConfig(draft), s = ok ? derivePlantSummary(draft, A) : null, max = PLANT_LIMITS.totalPanels, n = draft.islands * draft.arraysPerIsland * draft.panelsPerArray, dirty = !sameCfg(draft, plant.config), none = tr('不適用'), preset = Object.keys(PLANT_PRESETS).find(k => sameCfg(draft, PLANT_PRESETS[k]));
+  for (const k of FIELDS) { $('br-' + k).value = draft[k]; const e = $('bn-' + k); if (force || document.activeElement !== e) e.value = draft[k]; }
+  for (const b of $('bpre').children) { const on = b.dataset.p === preset; b.classList.toggle('k', on); b.setAttribute('aria-pressed', on); }
+  write('bmode', tr(preset ? { small: '小型範本', standard: '標準範本', large: '大型範本' }[preset] : '自訂配置')); write('bst', tr(dirty ? '草稿尚未套用' : '草稿與目前案場相同')); $('bst').dataset.dirty = dirty;
+  write('bpan', tr(`${n.toLocaleString()} / ${max.toLocaleString()} 片`)); const bar = $('bbar'); bar.classList.toggle('over', n > max); bar.setAttribute('aria-valuenow', Math.min(n, max)); bar.setAttribute('aria-valuetext', $('bpan').textContent); bar.firstElementChild.style.width = Math.min(100, n / max * 100) + '%';
+  write('berr', errors.map(e => e[lang]).join(' ')); $('berr').hidden = ok; write('bmw', s ? `${s.mwp.toFixed(2)} MWp` : none); write('bcost', s ? nt(s.estimatedReplacementCost) : none);
+  const rows = s && { pontoons: amount(s.pontoons, '組'), walkways: amount(s.walkways, '個'), cables: `${amount(s.cables, '條')}${lang === 'en' ? ', ' : '，'}${fmt(s.cableMeters)} m`, anchors: amount(s.mooringAnchors, '組'), inverters: amount(s.inverters, '台'), stations: amount(s.pvStations, '座') };
+  for (const c of $('btab').querySelectorAll('[data-q]')) { const t = rows ? rows[c.dataset.q] : none; if (c.textContent !== t) c.textContent = t; }
+  write('bnow', tr(`目前套用：${capText()}，重置成本 ${nt(total(A, plant))}`)); $('bgo').disabled = !ok || !rebuild; $('bgo').classList.toggle('k', dirty);
+}
+function draftEdit(e) {
+  const k = e.target.dataset.b, v = parseFloat(e.target.value); if (!k) return;
+  if (Number.isFinite(v)) { const { min, max, step = 1 } = PLANT_LIMITS[k]; draft = { ...draft, [k]: Math.min(max, Math.max(min, Math.round(v / step) * step)) }; } builder(e.type === 'change');
+}
+const applyDraft = () => { rebuild(draft); builder(true); tip(`案場已重建：${capText()}。`); };
+$('bf').addEventListener('input', draftEdit); $('bf').addEventListener('change', draftEdit);
+$('bpre').onclick = e => { const b = e.target.closest('[data-p]'); if (b) { draft = { ...PLANT_PRESETS[b.dataset.p] }; builder(true); } };
+$('bgo').onclick = () => { if (rebuild && validatePlantConfig(draft).ok) applyDraft(); };
+$('bstd').onclick = () => { draft = { ...PLANT_PRESETS.standard }; if (rebuild && !sameCfg(draft, plant.config)) applyDraft(); else builder(true); };
 // ---- 結果 ----
 const lump = u => ['套', '台', '座'].includes(u), qty = r => lump(r.u) && r.n % 1 ? Math.round(r.n * 100) + '%' : amount(r.n, r.u);
 function stale() { const s = !!sim.inc && !playing && (specOnly(A) !== specOnly(sim.A) || cur === sim.inc && JSON.stringify(P[cur]) !== simP); $('stale').hidden = !s; $('report').disabled = $('base').disabled = s || playing; $('copy').disabled = $('xjson').disabled = $('xcsv').disabled = playing; cnote(); return s; }
@@ -217,7 +243,9 @@ chips(); form(); assets(); slist(); tab('inc'); sheet('peek'); quality(tier); re
 // ---- 3D 與主迴圈 ----
 try {
   await new Promise(r => setTimeout(r, 30)); const { View } = await import('./view.js'); const cv = $('cv'); view = new View(cv, tier, plant); view.audio = audio;
-  let W = 1, H = 1, lab = []; const tags = () => { lab = view.labels.map(l => { const s = document.createElement('span'); s.textContent = tr(l.t); return s; }); $('lab').replaceChildren(...lab); }; tags(); const size =() => { const r = $('stage').getBoundingClientRect(), w0 = W; W = Math.max(1, r.width); H = Math.max(1, r.height); view.size(W, H); if (!view.moved && !view.fly && (!mSheet.matches || W !== w0)) view.view('all', 1); }; size(); view.view('all', 1); // 手機抽屜只改變高度，鏡頭維持原位
+  // wide 為標籤寬度的快取，換案場或語系時清空。全景標籤互相重疊時由 spreadLabels() 分開，引線以 --dx 與 --up 指回原錨點
+  let W = 1, H = 1, lab = [], wide = []; const pin = ({ s, x, y }, o = { dx: 0, up: 0 }) => { s.style.transform = `translate(${(x + o.dx).toFixed(1)}px,${(y - o.up).toFixed(1)}px) translate(-50%,-100%)`; };
+  const tags = () => { wide = []; lab =view.labels.map(l => { const s = document.createElement('span'); s.textContent = tr(l.t); return s; }); $('lab').replaceChildren(...lab); }; tags(); const size =() => { const r = $('stage').getBoundingClientRect(), w0 = W; W = Math.max(1, r.width); H = Math.max(1, r.height); view.size(W, H); if (!view.moved && !view.fly && (!mSheet.matches || W !== w0)) view.view('all', 1); }; size(); view.view('all', 1); // 手機抽屜只改變高度，鏡頭維持原位
   const ro = new ResizeObserver(() => { size(); if (view.fc) view.r.render(view.scene, view.cam); }); ro.observe($('stage'));
   let dn = null; const pts = new Set(); cv.addEventListener('pointerdown', e => { pts.add(e.pointerId); dn = pts.size > 1 ? null : [e.clientX, e.clientY, performance.now()]; }); addEventListener('pointercancel', e => pts.delete(e.pointerId)); addEventListener('pointerup', e => { pts.delete(e.pointerId); if (!dn || e.target !== cv) return; const far = Math.hypot(e.clientX - dn[0], e.clientY - dn[1]); if (far < 8 && performance.now() - dn[2] < 600) { const r = cv.getBoundingClientRect(), T = view.pick((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2, probe); if (T) fire(T); } dn = null; });
   cv.addEventListener('keydown', e => { if (e.key === 'Enter') { const T = view.pick(0, 0, probe); if (T) fire(T); } });
@@ -227,14 +255,15 @@ try {
   const tick = (dt, wall = dt) => {
     clockT += dt; if (playing && !paused) { if (wait > 0) wait -= dt; else if (pending) { const f = pending; pending = null; f(); } else if (skip) { const s = performance.now(); while (!sim.done && performance.now() - s < budget) sim.step(); spent = performance.now() - s; if (sim.done) finish(); else if (++fc % 12 === 0) result(); } else { const slow = wall > .12; acc += (slow ? Math.min(wall, .45) : Math.min(dt, .05)) * speed * (sim.phase === 'fire' ? 18 : 100); const cap = slow ? 72 : 14; let n = Math.min(acc | 0, cap); const planned = n; acc -= slow ? n : acc | 0; const slice = slow ? Math.min(280, Math.max(26, wall * 220)) : 26; const s = performance.now(); let ran = 0; while (n-- > 0 && !sim.done && performance.now() - s < slice) { sim.step(); ran++; } if (slow && !sim.done) acc += planned - ran; if (sim.done) finish(); else if (++fc % 14 === 0) { result(); tip(`${sim.label()}　${sim.phase === 'storm' ? `陣風 ${sim.vNow.toFixed(0)} m/s，斷纜 ${sim.ln.filter(l => !l.ok).length} 組` : sim.phase === 'fire' ? `燃燒中 ${sim.active.length} 片，累計 ${sim.burnt()} 片` : INC[sim.inc][0]}`); } } }
     view.frame(sim, dt, clockT, playing);
-    view.labels.forEach((l, i) => { const s = lab[i]; v.copy(l.p); const d = v.distanceTo(view.cam.position); v.project(view.cam); const on = labelsOn && v.z < 1 && (!l.max || d < l.max) && (!l.x || view.xray) && Math.abs(v.x) < .97 && v.y < .8 && v.y > -.9; s.style.display = on ? '' : 'none'; if (on) s.style.transform = `translate(${((v.x + 1) * W / 2).toFixed(1)}px,${((1 - v.y) * H / 2 - 12).toFixed(1)}px) translate(-50%,-100%)`; });
+    const far = []; view.labels.forEach((l, i) => { const s = lab[i]; v.copy(l.p); const d = v.distanceTo(view.cam.position); v.project(view.cam); const on = labelsOn && v.z < 1 && (!l.max || d < l.max) && (!l.x || view.xray) && Math.abs(v.x) < .97 && v.y < .8 && v.y > -.9; s.style.display = on ? '' : 'none'; if (!on) return; const q = { s, x: (v.x + 1) * W / 2, y: (1 - v.y) * H / 2 - 12 }; if (l.s || l.g) { q.w = wide[i] ||= s.offsetWidth; far.push(q); } else pin(q); });
+    spreadLabels(far).forEach((o, i) => { const q = far[i]; pin(q, o); q.s.style.setProperty('--dx', `${o.dx}px`); q.s.style.setProperty('--up', `${o.up}px`); });
   };
-  labels = () => view.labels.forEach((l, i) => { lab[i].textContent = tr(l.t); });
+  labels = () => { wide = []; view.labels.forEach((l, i) => { lab[i].textContent = tr(l.t); }); };
   // 換案場，不重新載入頁面。input 為 'small'、'standard'、'large' 或設定物件，超出範圍的數值會調整到允許範圍並列在 warnings
   // 先確認設定並建好資料，成功後才一次更換案場、模擬、3D 場景與介面。與舊案場有關的結果、比較基準、曲線與報告全部清除，資產與事故條件保留
   const rebuildPlant = input => {
     const { config, clamped, warnings } = resolvePlantConfig(input), next = buildPlant(config);
-    stopCurve(); playing = paused = skip = false; pending = last = base = simP = crv = ref = rep = shot = null; wait = acc = 0; plant = next; sim = new Sim(clone(A), plant); probe = new Sim(undefined, plant);
+    stopCurve(); playing = paused = skip = false; pending = last = base = simP = crv = ref = rep = shot = null; wait = acc = 0; plant = next; draft = { ...config }; sim = new Sim(clone(A), plant); probe = new Sim(undefined, plant);
     view.rebuildPlant(plant); view.atmo.set('clearAfternoon'); tags(); $('run').className = ''; if ($('dr').open) $('dr').close();
     say('xmsg', ''); runText(); heads(); result(); compare(); form(); slist(); stale(); draw(); hint(); return { config, clamped, warnings, summary: derivePlantSummary(config, A) };
   };
@@ -250,7 +279,7 @@ try {
     get atmosphereMode() { return view.atmo.mode; }, get pmremRebuilds() { return view.atmo.pmremRebuilds; }, get pmremDisposals() { return view.atmo.pmremDisposals; }, get activeEnvTargets() { return view.atmo.activeEnvTargets; },
     get waterShaderActive() { return view.sea.active; }, get skyShaderActive() { return view.atmo.active; }, get equipmentStats() { return view.equipmentStats; }, get effectsStats() { return view.effects.stats; },
     get audioMuted() { return audio.muted; }, get audioContextCreated() { return audio.contextCreated; }, get audioUnlocked() { return audio.unlocked; }, get audioActiveLayers() { return audio.activeLayers; }, get audioDisposed() { return audio.disposed; },
-  }) }); view.dirty(); $('boot').remove(); requestAnimationFrame(loop);
+  }) }); rebuild = rebuildPlant; builder(); view.dirty(); $('boot').remove(); requestAnimationFrame(loop);
 } catch (e) { console.error(e); $('boot').textContent = tr('這個裝置無法顯示 3D 畫面。請更新瀏覽器，或改用電腦開啟。'); }
 // ---- 離線展示：Service Worker 啟用且檔案都在快取裡，才顯示就緒 ----
 async function offline() {
