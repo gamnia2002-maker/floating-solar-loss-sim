@@ -25,7 +25,7 @@ export function assetSet(id = 'std') { const o = {}; for (const k in ASSETS) o[k
 // 讀回存檔時逐欄檢查，缺漏或超出範圍的欄位改用預設
 export function fixAssets(a) {
   const d = assetSet(); if (!a || typeof a !== 'object') return d;
-  for (const k in d) { const s = a[k]; if (!s || typeof s !== 'object') continue; if (Number.isFinite(s.price) && s.price >= 0) d[k].price = s.price; if (!ASSETS[k]) continue; if (typeof s.name === 'string') d[k].name = s.name.slice(0, 40); d[k].g = Number.isInteger(s.g) && s.g < ASSETS[k].g.length ? s.g : -1; for (const [id, , , lo, hi] of ASSETS[k].specs) if (Number.isFinite(s[id])) d[k][id] = Math.min(hi, Math.max(lo, s[id])); }
+  for (const k in d) { const s = a[k]; if (!s || typeof s !== 'object') continue; if (Number.isFinite(s.price) && s.price >= 0) d[k].price = Math.min(1e9, s.price); if (!ASSETS[k]) continue; if (typeof s.name === 'string') d[k].name = s.name.slice(0, 40); d[k].g = Number.isInteger(s.g) && s.g < ASSETS[k].g.length ? s.g : -1; for (const [id, , , lo, hi] of ASSETS[k].specs) if (Number.isFinite(s[id])) d[k][id] = Math.min(hi, Math.max(lo, s[id])); }
   return d;
 }
 export const priceMap = A => Object.fromEntries(Object.keys(PRICES).map(k => [k, A[k].price]));

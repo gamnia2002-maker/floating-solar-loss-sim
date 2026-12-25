@@ -110,12 +110,12 @@ export const ADVICE = {
 // 供蒐證清冊、簡報及報告共用，數量採事故當時的案場設定。
 export function plantScale(plant, lang) {
   const { config, totalPanels, mwp, inverters, pvStations } = plant.summary ?? plant;
-  const n = totalPanels.toLocaleString('en-US');
+  const n = totalPanels.toLocaleString('en-US'), capacity = mwp.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
   if (lang === 'en') {
     const label = (v, word) => `${v} ${word}${v === 1 ? '' : 's'}`;
-    return `${mwp} MWp, ${label(config.islands, 'island')}, ${n} modules, ${label(inverters, 'inverter')}, ${label(pvStations, 'PV station')}`;
+    return `${capacity} MWp, ${label(config.islands, 'island')}, ${n} modules, ${label(inverters, 'inverter')}, ${label(pvStations, 'PV station')}`;
   }
-  return `${mwp} MWp、${config.islands} 座浮島、${n} 片模組、${inverters} 台變流器、${pvStations} 座岸上電站`;
+  return `${capacity} MWp、${config.islands} 座浮島、${n} 片模組、${inverters} 台變流器、${pvStations} 座岸上電站`;
 }
 export function adviceFor(inc, lang, plant) {
   const a = ADVICE[inc]?.[lang === 'en' ? 'en' : 'zh'] ?? null;

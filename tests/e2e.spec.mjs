@@ -508,3 +508,109 @@ for (const [width, height] of [[390, 844], [375, 667]]) test.describe(`iPhone ${
     expect(await page.locator('#sum').textContent()).toBe(sum);
   });
 });
+
+test.describe('v4.0 Round 4 極限壓測與匯出回歸', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(wait(720000));
+    await page.addInitScript(() => {
+      window.addEventListener('webglcontextlost', () => { window.__lost = true; }, true);
+    });
+  });
+  const applyLarge = async page => {
+    await page.click('#bpre [data-p="large"]');
+    await page.click('#bgo');
+    await expect(page.locator('#cap')).toHaveText('10 座浮島、12,000 片、6.60 MWp', { timeout: wait(180000) });
+    expect(await debug(page)).toMatchObject({ islands: 10, panels: 12000, inverters: 100, stations: 3, audioMuted: true });
+  };
+  const incident = async page => {
+    // 取最後一座浮島的落點，避免使用標準案場的固定編號。
+    await page.evaluate(() => {
+      const { plant, set, fire } = window.__fpv, id = plant.MODS - 1, { x, z } = plant.blocks.at(-1);
+      set('impactInc'); fire({ kind: 'module', id, name: plant.modName(id), x, y: .7, z });
+      document.getElementById('skip').click();
+    });
+    await expect.poll(async () => {
+      const d = await debug(page);
+      return d.simInc === 'impactInc' && d.simDone && !d.simPlaying;
+    }, { timeout: wait(240000) }).toBe(true);
+    await expect(page.locator('#dl li')).toHaveCount(4);
+    await expect(page.locator('#dl')).not.toContainText(/NaN|Infinity|[-−]\d/);
+    expect(await page.evaluate(() => !window.__lost && !window.__fpv.view.r.getContext().isContextLost())).toBe(true);
+  };
+  test('桌機 1440x900 大型案場改價、雙語報告與比較基準', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(server.url).origin });
+    await open(page, 'low'); await page.click('#t-plt'); await applyLarge(page);
+    const original = (await debug(page)).plant.estimatedReplacementCost;
+    await page.click('#t-ast'); await page.click('#d-module summary'); await page.fill('#a-module-price', '8765');
+    await incident(page);
+    await page.click('#base');
+    const grab = async id => {
+      const [d] = await Promise.all([page.waitForEvent('download'), page.click(id)]);
+      return readFile(await d.path(), 'utf8');
+    };
+    const fmt = v => v.toLocaleString('en-US'), replacement = original + 12000 * (8765 - 5500);
+    for (const l of ['zh', 'en']) {
+      await page.click(`#lang [data-l="${l}"]`);
+      const json = await grab('#xjson'), csv = await grab('#xcsv'), j = JSON.parse(json), d = j.dimensions;
+      expect(j.language).toBe(l === 'en' ? 'en' : 'zh-TW');
+      expect(j.plantConfig).toEqual(Object.fromEntries(FIELDS.map((k, i) => [k, PRESETS.large[i]])));
+      expect(j.plantSummary).toMatchObject({ totalPanels: 12000, mwp: 6.6, inverters: 100, pvStations: 3, estimatedReplacementCost: replacement });
+      expect(j.assets.find(a => a.id === 'module')).toMatchObject({ count: 12000, unitPrice: 8765, amount: 105180000 });
+      const row = j.pd.lines.find(a => a.id === 'module');
+      expect(row.amount).toBe(row.quantity * 8765);
+      for (const v of [d.confirmedDamage.grossPd, d.suspectedPending.modules, d.incidentExposure.replacementValue, d.electricalUnavailability.capacityKwp]) expect(v).toBeGreaterThan(0);
+      for (const value of [l === 'en' ? 'Plant,Islands,10,' : '案場,浮島,10,', ',12000,', ',6.6,MWp,', ',105180000,NT$,12000 × 8765', `,${replacement},NT$,`, `,${j.pd.gross},NT$,`]) expect(csv).toContain(value);
+      await page.click('#copy');
+      await expect(page.locator('#copy')).toHaveText(l === 'en' ? 'Copied' : '已複製');
+      const brief = await page.evaluate(() => navigator.clipboard.readText());
+      await page.click('#report'); await expect(page.locator('#dpdf')).toBeEnabled({ timeout: wait(180000) });
+      const report = (await page.locator('#rp .sr').allTextContents()).join('\n');
+      await page.click('#rc');
+      const baseline = await page.locator('#cname').innerText();
+      for (const output of [brief, report, baseline]) {
+        for (const v of [l === 'en' ? '10 islands' : '10 座浮島', '12,000', '6.60 MWp', '8,765', '105,180,000', fmt(replacement)]) expect(output).toContain(v);
+      }
+      for (const output of [brief, report]) expect(output).toContain(fmt(j.pd.gross));
+      expect([brief, report, baseline, json, csv].join('\n')).not.toMatch(/NaN|Infinity|undefined|4,608|2\.53 MWp/);
+      // 事故完成後只改單價，保留原基準並立即重算差額。
+      await page.fill('#a-module-price', '8766');
+      await expect(page.locator('#cdiff')).toContainText('8,765');
+      await expect(page.locator('#cdiff')).toContainText('8,766');
+      await expect(page.locator('#ctab tr').nth(1).locator('td')).toHaveText([/.+/, fmt(j.pd.gross), fmt(j.pd.gross + row.quantity), '+' + fmt(row.quantity)]);
+      await expect(page.locator('#ctab')).toContainText('+12,000');
+      await page.fill('#a-module-price', '8765');
+    }
+  });
+
+  test.describe('iPhone 390x844', () => {
+    test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+    test('抽屜套用大型案場並完成事故，無水平溢出', async ({ page }) => {
+      await open(page, 'low'); await page.tap('#t-plt'); await page.tap('#grab');
+      await expect(page.locator('#panel')).toHaveAttribute('data-snap', 'full');
+      await applyLarge(page); await tidy(page);
+      await incident(page); await expect(page.locator('#panel')).toHaveAttribute('data-snap', 'half');
+      await expect(page.locator('#sum')).not.toHaveText('NT$ 0'); await tidy(page);
+    });
+  });
+
+  test('離線快取完整，斷網重載可套用自訂案場與執行事故', async ({ page, context }) => {
+    await open(page, 'low'); await expect(page.locator('#offline-badge')).toBeVisible();
+    const sw = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
+    const files = [...sw.match(/FILES = \[([^\]]+)\]/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+    await page.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js'));
+    expect(await page.evaluate(async files => {
+      const cache = await caches.open('fpv-offline-v8');
+      const ok = await Promise.all(files.map(async f => (await cache.match(f))?.ok));
+      return files.filter((_, i) => !ok[i]);
+    }, files)).toEqual([]);
+    await context.setOffline(true); await server.close();
+    await page.reload({ waitUntil: 'domcontentloaded' }); await ready(page);
+    await expect(page.locator('#offline-badge')).toBeVisible();
+    await page.click('#t-plt');
+    for (const [i, value] of [7, 4, 120, 2, 2].entries()) await slide(page, FIELDS[i], value);
+    await page.click('#bgo'); expect(await debug(page)).toMatchObject({ islands: 7, panels: 3360, stations: 2 });
+    await incident(page);
+    expect(await page.evaluate(() => JSON.parse(window.__fpv.exported('json')).pd.gross)).toBeGreaterThan(0);
+  });
+});

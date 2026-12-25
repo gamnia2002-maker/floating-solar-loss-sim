@@ -70,11 +70,13 @@ export function resolvePlantConfig(input) {
   return normalizePlantConfig(cfg);
 }
 
+// 延用原有重置成本口徑。連接件與事故清理等費用只列入修復明細。
+export function replacementCounts(s) {
+  return { module: s.totalPanels, float: s.pontoons, labor: s.totalPanels, walk: s.walkways, moor: s.mooringLines,
+    dc: s.units, trunk: s.cableMeters, inv: s.inverters, acb: s.acbs, lv: s.pvStations, tr: s.pvStations, hv: s.pvStations, scada: s.pvStations };
+}
 function replacement(s, prices) {
-  const v = k => prices?.[k]?.price ?? prices?.[k] ?? PRICES[k][0];
-  return s.totalPanels * (v('module') + v('float') + v('labor')) + s.walkways * v('walk') + s.mooringLines * v('moor')
-    + s.units * v('dc') + s.cableMeters * v('trunk') + s.inverters * v('inv') + s.acbs * v('acb')
-    + s.pvStations * (v('lv') + v('tr') + v('hv') + v('scada'));
+  return Object.entries(replacementCounts(s)).reduce((sum, [k, n]) => sum + n * (prices?.[k]?.price ?? prices?.[k] ?? PRICES[k][0]), 0);
 }
 
 // 只排浮島、匯流箱與電纜路徑，摘要不必建立逐片資料或啟動模擬。
