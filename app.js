@@ -6,6 +6,7 @@ import { DIRS } from './sim.js';
 import { SUN_HOURS, TARIFF, DISCLAIMER, NOTICE, claim, fixInputs } from './claims.js';
 import { COLUMNS, adviceFor } from './advice.js';
 import { lang, num as fmt, qty as amount, setLang, tr } from './i18n.js';
+import { ClimateAudio } from './audio.js';
 import { biRows, briefing, describe, itemText, pdRows, record, toCSV, toJSON } from './export.js';
 const $ = id => document.getElementById(id), nt = v => 'NT$ ' + Math.round(v).toLocaleString(), wan = v => Math.round(v / 1e4).toLocaleString();
 const big = v => Math.abs(v) >= 1e6 ? `NT$ ${wan(v)} 萬` : nt(v), clone = o => JSON.parse(JSON.stringify(o)), esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -178,7 +179,7 @@ const STORM = { typhoonInc: p => Math.min(1, Math.max(.25, (p.wind - 14) / 32)),
 function fire(T) {
   if (cur === 'look') return look(T); stopCurve(); if (crv && crv.pts.length < WINDS.length) { crv = ref; ref = null; draw(); } last = T; const p = clone(P[cur]), inc = cur; simP = JSON.stringify(p); if (inc === 'stationInc') T = { ...T, name: p.mode === 'flood' ? '場區淹水' : '變壓器內部故障' }; if (inc === 'impactInc') { const o = OBJ.find(q => q[0] === p.obj); p.mode = o[4]; p.shape = o[5]; p.name = o[1].slice(0, -2); }
   sim.A = clone(A); sim.reset(); view.clear(); view.mark(T); view.stormT = STORM[inc]?.(p) || 0; view.weather(inc, p); view.rainOn = ['typhoonInc', 'stationInc', 'lightningInc', 'hailInc'].includes(inc) || p.sky === 'rain'; if (inc === 'mooringInc' && !view.xray) xr(true); playing = true; paused = skip = false; $('pause').textContent = tr('暫停'); say('xmsg', ''); $('run').className = 'on'; tip(`${INC[inc][0]}：${T.name}`); wait = 0; if (mSheet.matches) sheet('peek'); $('again').disabled = false; stale();
-  if (inc === 'impactInc') { let h = null; if (p.mode === 'drift') { const s = new Sim(clone(A)); s.start(inc, p, T); h = s.hitAt; } wait = p.mode === 'fall' || h ? view.drop(p, T, h) : .3; } else if (inc === 'lightningInc') { view.strike(T); wait = .12; } else if (inc === 'typhoonInc') wait = .6; else if (inc === 'hailInc') wait = 1.2;
+  if (inc === 'impactInc') { let h = null; if (p.mode === 'drift') { const s = new Sim(clone(A)); s.start(inc, p, T); h = s.hitAt; } wait = p.mode === 'fall' || h ? view.drop(p, T, h) : .3; } else if (inc === 'lightningInc') { view.strike(T); wait = .12; } else if (inc === 'typhoonInc') wait = .6; else if (inc === 'hailInc') { view.hail(T, p); wait = 1.2; }
   pending = () => { sim.start(inc, p, T); view.fireHold = 14; view.dirty(); result(); if (sim.done) finish(); };
 }
 function finish() { playing = skip = false; $('run').className = ''; if (['typhoonInc', 'lightningInc', 'mooringInc', 'hailInc'].includes(sim.inc)) { view.stormT = .12; view.rainOn = false; view.atmo.set('afterStorm', 1, 3.5); } view.dirty(); result(true); stale(); const c = cost(sim, sim.A); tip(sim.verdict || `PD ${big(c.t)}，連帶損失占 ${c.t ? Math.round(c.c / c.t * 100) : 0}%。點別處可再模擬。`); if (mOne.matches) tab('res'); if (mSheet.matches && snap === 'peek') sheet('half'); }
@@ -191,6 +192,9 @@ $('pause').onclick = () => { paused = !paused; runText(); }; $('spd').onclick = 
 const press = (b, v) => $(b).setAttribute('aria-pressed', v), xr = v => { view.xray = v; press('bx', v); };
 $('cams').onclick = e => { const v = e.target.dataset.v; if (v) { view.moved = 1; view.view(v); } }; $('bx').onclick = () => { xr(!view.xray); if (view.xray) view.view('under'); }; $('bl').onclick = () => { labelsOn = !labelsOn; press('bl', labelsOn); }; $('bm').onclick = () => { const v = $('bm').getAttribute('aria-pressed') !== 'true'; press('bm', v); view.setMark(v); };
 $('openm').onclick = () => $('dm').showModal(); $('mc').onclick = () => $('dm').close();
+// ---- 音效：預設靜音，不記住偏好。AudioContext 只在這個點擊事件裡同步建立或恢復 ----
+const audio = new ClimateAudio(), soundText = () => { $('snd').textContent = tr(audio.muted ? '音效關' : '音效開'); press('snd', !audio.muted); };
+$('snd').onclick = () => { const want = audio.muted; audio.toggle(); soundText(); if (want && audio.muted && !audio.disposed) tip('這個瀏覽器不支援音效。'); };
 // ---- 畫質：沒有選過時，手機用平衡、桌機用高畫質 ----
 const TIERS = ['high', 'balanced', 'low']; let tier = null; try { tier = localStorage.getItem('fpv-quality'); } catch { }
 if (!TIERS.includes(tier)) tier = Math.min(screen.width, innerWidth) < 820 || matchMedia('(pointer:coarse)').matches ? 'balanced' : 'high';
@@ -200,14 +204,14 @@ $('qual').onclick = e => { const t = e.target.dataset.q; if (!t) return; quality
 let labels = () => { };
 function language(l) {
   if (l === lang) return; setLang(l); try { localStorage.setItem('fpv-lang', lang); } catch { }
-  const at = [...document.querySelectorAll('.pane')].map(p => [p, p.scrollTop]); relabel(); chips(); form(); assets(); slist(); sheet(snap); runText(); $('copy').textContent = tr('複製簡報摘要'); result(sim.done); cnote(); draw(); labels();
+  const at = [...document.querySelectorAll('.pane')].map(p => [p, p.scrollTop]); relabel(); chips(); form(); assets(); slist(); sheet(snap); runText(); soundText(); $('copy').textContent = tr('複製簡報摘要'); result(sim.done); cnote(); draw(); labels();
   for (const id in said) $(id).textContent = tr(said[id]); for (const [p, y] of at) p.scrollTop = y;
 }
 $('lang').onclick = e => { const l = e.target.dataset.l; if (l) language(l); };
 chips(); form(); assets(); slist(); tab('inc'); sheet('peek'); quality(tier); result(); cnote(); hint(); caps();
 // ---- 3D 與主迴圈 ----
 try {
-  await new Promise(r => setTimeout(r, 30)); const { View } = await import('./view.js'); const cv = $('cv'); view = new View(cv, tier);
+  await new Promise(r => setTimeout(r, 30)); const { View } = await import('./view.js'); const cv = $('cv'); view = new View(cv, tier); view.audio = audio;
   let W = 1, H = 1; const lab = view.labels.map(l => { const s = document.createElement('span'); s.textContent = tr(l.t); $('lab').append(s); return s; }), size = () => { const r = $('stage').getBoundingClientRect(), w0 = W; W = Math.max(1, r.width); H = Math.max(1, r.height); view.size(W, H); if (!view.moved && !view.fly && (!mSheet.matches || W !== w0)) view.view('all', 1); }; size(); view.view('all', 1); // 手機抽屜只改變高度，鏡頭維持原位
   const ro = new ResizeObserver(() => { size(); if (view.fc) view.r.render(view.scene, view.cam); }); ro.observe($('stage'));
   let dn = null; const pts = new Set(); cv.addEventListener('pointerdown', e => { pts.add(e.pointerId); dn = pts.size > 1 ? null : [e.clientX, e.clientY, performance.now()]; }); addEventListener('pointercancel', e => pts.delete(e.pointerId)); addEventListener('pointerup', e => { pts.delete(e.pointerId); if (!dn || e.target !== cv) return; const far = Math.hypot(e.clientX - dn[0], e.clientY - dn[1]); if (far < 8 && performance.now() - dn[2] < 600) { const r = cv.getBoundingClientRect(), T = view.pick((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2, new Sim()); if (T) fire(T); } dn = null; });
@@ -222,19 +226,20 @@ try {
   };
   labels = () => view.labels.forEach((l, i) => { lab[i].textContent = tr(l.t); });
   const loop = n => { if (window.__stop) return; const gap = n - t0, dt = Math.min(.1, gap / 1000); t0 = n; budget = Math.max(45, Math.min(1000, gap - spent)); spent = 0; if (!document.hidden) tick(dt); requestAnimationFrame(loop); };
-  window.__fpv = { get A() { return A; }, get sim() { return sim; }, get crv() { return crv; }, view, tick, fire, set: pick, P, exported };
+  window.__fpv = { get A() { return A; }, get sim() { return sim; }, get crv() { return crv; }, view, audio, tick, fire, set: pick, P, exported };
   // 唯讀診斷資訊，供自動化測試使用
   Object.defineProperty(window, '__fpvDebug', { value: Object.freeze({
     get quality() { return view.quality; }, get dpr() { return view.r.getPixelRatio(); }, get shadowMapSize() { return view.sun.shadow.map?.width ?? view.sun.shadow.mapSize.x; }, get particleScale() { return view.particleScale; },
     get shadowsEnabled() { return view.r.shadowMap.enabled && view.sun.castShadow; }, get fireLightPresent() { return !!view.fl?.isPointLight && view.fl.parent === view.scene; }, get camPos() { return view.cam.position.toArray(); },
     get lang() { return lang; }, get simInc() { return sim.inc; }, get simPlaying() { return playing; }, get simDone() { return sim.done; }, islands: ISL.length, panels: MODS, incidents: Object.keys(INC).filter(k => k !== 'look').length,
     get atmosphereMode() { return view.atmo.mode; }, get pmremRebuilds() { return view.atmo.pmremRebuilds; }, get pmremDisposals() { return view.atmo.pmremDisposals; }, get activeEnvTargets() { return view.atmo.activeEnvTargets; },
-    get waterShaderActive() { return view.sea.active; }, get skyShaderActive() { return view.atmo.active; }, get equipmentStats() { return view.equipmentStats; },
+    get waterShaderActive() { return view.sea.active; }, get skyShaderActive() { return view.atmo.active; }, get equipmentStats() { return view.equipmentStats; }, get effectsStats() { return view.effects.stats; },
+    get audioMuted() { return audio.muted; }, get audioContextCreated() { return audio.contextCreated; }, get audioUnlocked() { return audio.unlocked; }, get audioActiveLayers() { return audio.activeLayers; }, get audioDisposed() { return audio.disposed; },
   }) }); view.dirty(); $('boot').remove(); requestAnimationFrame(loop);
 } catch (e) { console.error(e); $('boot').textContent = tr('這個裝置無法顯示 3D 畫面。請更新瀏覽器，或改用電腦開啟。'); }
 // ---- 離線展示：Service Worker 啟用且檔案都在快取裡，才顯示就緒 ----
 async function offline() {
   if (!('serviceWorker' in navigator)) return; await navigator.serviceWorker.register('./sw.js').catch(() => { }); await navigator.serviceWorker.ready;
-  const hit = await Promise.all(['./', 'app.js', 'claims.js', 'advice.js', 'i18n.js', 'export.js', 'view.js', 'water.js', 'atmosphere.js', 'equipment.js', 'textures.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js'].map(f => caches.match(f))); $('offline-badge').hidden = !hit.every(Boolean);
+  const hit = await Promise.all(['./', 'app.js', 'claims.js', 'advice.js', 'i18n.js', 'export.js', 'view.js', 'water.js', 'atmosphere.js', 'equipment.js', 'effects.js', 'audio.js', 'textures.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js'].map(f => caches.match(f))); $('offline-badge').hidden = !hit.every(Boolean);
 }
 offline().catch(() => { });

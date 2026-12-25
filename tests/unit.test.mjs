@@ -9,17 +9,19 @@ import { DEFAULTS, DISCLAIMER, LIMITS, NOTICE, autoRevenue, biNet, claim, dimens
 import { BOM, briefing, csvCell, record, toCSV, toJSON } from '../export.js';
 import { INC, OBJ, fixP, list } from '../fields.js';
 import { hasCJK, qty, tr } from '../i18n.js';
-import { BLOCKS, ISL, MOD, MODS, PRICES, UNITS, WALKN, acbs, bid, blocks, inverters, lines, modLocal, modName, pins, station, trunks } from '../plant.js';
+import { BLOCKS, ISL, MOD, MODS, PRICES, UNITS, WALKN, acbs, bid, blocks, inverters, lines, modLocal, modName, pins, rng, station, trunks } from '../plant.js';
 import { Sim } from '../sim.js';
 import { DEFAULT_SITE, Equipment, EquipmentAssets, LAYOUT, buoyHeight, floatsOn, sharedAssets } from '../equipment.js';
 import { TILES, tileUV } from '../textures.js';
+import { BACKGROUND, CALM, ClimateAudio, LAYERS, NOISE, mix } from '../audio.js';
+import { Effects, FLASHES, Sway, effectsLayout, flashPulse, gustAt } from '../effects.js';
 import { Atmosphere, DEFAULT_MOOD, MOODS, moodFor } from '../atmosphere.js';
 import { QUALITY, View, wave } from '../view.js';
 import { WAVE_GLSL, WAVE_LAYERS, evaluateWaveHeight } from '../water.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const read = f => readFileSync(ROOT + f, 'utf8');
-const APP = ['advice.js', 'app.js', 'assets.js', 'atmosphere.js', 'claims.js', 'curve.js', 'equipment.js', 'export.js', 'fields.js', 'i18n.js', 'plant.js', 'report.js', 'sim.js', 'textures.js', 'view.js', 'water.js'];
+const APP = ['advice.js', 'app.js', 'assets.js', 'atmosphere.js', 'audio.js', 'claims.js', 'curve.js', 'effects.js', 'equipment.js', 'export.js', 'fields.js', 'i18n.js', 'plant.js', 'report.js', 'sim.js', 'textures.js', 'view.js', 'water.js'];
 const PURE = ['advice.js', 'claims.js', 'export.js', 'i18n.js'];
 const INCIDENTS = ['typhoonInc', 'fireInc', 'impactInc', 'hailInc', 'quakeInc', 'mooringInc', 'cableInc', 'lightningInc', 'stationInc', 'theftInc', 'drawInc'];
 
@@ -254,6 +256,148 @@ describe('v3 設備外觀與資產生命週期', () => {
     const v = { blkData: new Float32Array(BLOCKS * 8), blkTex: {}, Q: new THREE.Quaternion(), tmp: new THREE.Vector3() }, s = new Sim(); View.prototype.sync.call(v, s, 1.5);
     for (const b of [0, 200, BLOCKS - 1]) { expect(v.blkData[b * 4 + 3]).toBeCloseTo(evaluateWaveHeight(s.x[b], s.z[b], 1.5, .03), 6); expect(v.blkData[b * 4 + 1]).toBeCloseTo(v.blkData[b * 4 + 3], 6); }
     expect(buoyHeight(.2, lines[0])).toBe(.2); expect(buoyHeight(-9, lines[0])).toBeCloseTo(-3.8, 9);
+  });
+});
+
+describe('v3 程序化音效', () => {
+  // Node 沒有 Web Audio：記錄每個節點的連接、釋放與參數排程
+  function rig({ resume, supported = true } = {}) {
+    const log = { contexts: 0, resumed: 0, suspended: 0, closed: 0, nodes: [], sources: [] }, listeners = new Map();
+    const doc = { hidden: false, addEventListener(t, f) { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(f); }, removeEventListener(t, f) { listeners.get(t)?.delete(f); } };
+    const emit = t => { for (const f of [...(listeners.get(t) || [])]) f({ type: t }); }, count = t => listeners.get(t)?.size || 0;
+    const param = () => { const calls = [], put = kind => (v, at, tau) => { calls.push([kind, v, tau]); }; return { value: 0, calls, cancelScheduledValues: () => { calls.push(['cancel']); }, setValueAtTime: put('set'), setTargetAtTime: put('target'), linearRampToValueAtTime: put('linear'), exponentialRampToValueAtTime: put('exp') }; };
+    const node = extra => { const n = { disconnected: 0, connect: o => o, disconnect() { this.disconnected++; }, ...extra }; log.nodes.push(n); return n; };
+    const source = extra => { const n = node({ started: 0, stopped: 0, start() { this.started++; }, stop() { this.stopped++; }, ...extra }); log.sources.push(n); return n; };
+    const createContext = () => {
+      if (!supported) return null; log.contexts++;
+      const c = {
+        state: 'suspended', currentTime: 0, sampleRate: 2000, destination: {}, createGain: () => node({ gain: param() }), createDynamicsCompressor: () => node(), createBiquadFilter: () => node({ Q: param(), frequency: param() }), createBufferSource: () => source(), createOscillator: () => source({ frequency: param() }), createBuffer: (_, n) => { const d = new Float32Array(n); return { getChannelData: () => d }; },
+        resume() { log.resumed++; if (resume) return resume(log.resumed); c.state = 'running'; return Promise.resolve(); }, suspend() { log.suspended++; c.state = 'suspended'; return Promise.resolve(); }, close() { log.closed++; c.state = 'closed'; return Promise.resolve(); },
+      }; return c;
+    };
+    const a = new ClimateAudio({ createContext, doc, random: rng(5) }); return { a, log, doc, emit, count, master: () => a.master.gain.calls.at(-1) };
+  }
+  const FULL = { wind: 45, gust: .5, swell: .5, storm: 1, rain: 1, fire: 1, hail: 1 };
+
+  it('預設靜音，任何事故都不會自行建立 AudioContext', () => {
+    const { a, log, doc, emit } = rig(); expect([a.muted, a.contextCreated, a.unlocked, a.disposed, a.activeLayers]).toEqual([true, false, false, false, []]);
+    a.update(1, FULL); expect(a.strike(FLASHES)).toBeNull(); expect(a.impact()).toBeNull(); a.reset(); a.setMuted(true); doc.hidden = true; emit('visibilitychange'); doc.hidden = false; emit('visibilitychange'); emit('click');
+    expect(log).toMatchObject({ contexts: 0, resumed: 0, nodes: [] }); expect([a.muted, a.activeLayers]).toEqual([true, []]);
+  });
+  it('點擊後同步建立並解鎖，重複開關沿用同一個 AudioContext', () => {
+    vi.useFakeTimers(); try {
+      const { a, log, master } = rig(); expect(a.toggle()).toBe(false); expect([log.contexts, log.resumed, a.contextCreated, a.unlocked]).toEqual([1, 1, true, true]); expect(a.activeLayers).toEqual([...BACKGROUND]);
+      expect(master()[0]).toBe('target'); expect(master()[1]).toBeGreaterThan(.5); const nodes = log.nodes.length;
+      expect(a.toggle()).toBe(true); expect(a.activeLayers).toEqual([]); expect(master().slice(0, 2)).toEqual(['target', 0]); expect(master()[2]).toBeGreaterThan(0); // 平滑淡出，不是直接歸零
+      expect(log.suspended).toBe(0); vi.advanceTimersByTime(1000); expect(log.suspended).toBe(1); // 淡出之後才暫停
+      a.toggle(); a.toggle(); a.toggle(); vi.advanceTimersByTime(1000); expect([a.muted, log.contexts, log.suspended, log.nodes.length]).toEqual([false, 1, 1, nodes]); // 快速連點不會停在暫停狀態
+      expect(new Set(a.master.gain.calls.map(c => c[0]))).toEqual(new Set(['cancel', 'target'])); a.dispose();
+    } finally { vi.useRealTimers(); }
+  });
+  it('瀏覽器不支援 Web Audio 時維持靜音，不丟出錯誤', () => {
+    const { a } = rig({ supported: false }); expect(a.toggle()).toBe(true); expect([a.muted, a.contextCreated, a.unlocked]).toEqual([true, false, false]); a.dispose(); expect(a.disposed).toBe(true);
+  });
+  it('resume() 被拒絕時，等使用者下一次點擊再試', async () => {
+    const { a, log, emit, count } = rig({ resume: n => n === 1 ? Promise.reject(new Error('blocked')) : Promise.resolve() }); a.toggle(); await new Promise(r => setTimeout(r)); expect([a.unlocked, count('click')]).toEqual([false, 1]);
+    emit('click'); await new Promise(r => setTimeout(r)); expect([a.unlocked, count('click'), log.resumed]).toEqual([true, 0, 2]); a.dispose();
+  });
+  it('頁面隱藏時平滑靜音，回來後恢復；AudioContext 被系統停住時不擅自 resume()', () => {
+    const { a, log, doc, emit, count, master } = rig(), hide = v => { doc.hidden = v; emit('visibilitychange'); }; a.toggle();
+    hide(true); expect(master().slice(0, 2)).toEqual(['target', 0]); expect(a.muted).toBe(false); hide(false); expect(master()[1]).toBeGreaterThan(.5); expect([log.resumed, count('click')]).toEqual([1, 0]);
+    hide(true); a.ctx.state = 'interrupted'; hide(false); expect([log.resumed, count('click')]).toEqual([1, 1]); emit('click'); expect([log.resumed, count('click')]).toEqual([2, 0]);
+    a.toggle(); hide(true); hide(false); expect(master()[1]).toBe(0); a.dispose(); // 已靜音時，回到頁面仍然靜音
+  });
+  it('風速、天候與事故決定各聲層的音量與頻率', () => {
+    const calm = mix(CALM), storm = mix({ ...CALM, wind: 45, storm: 1, rain: 1 }); expect(storm.wind.gain).toBeGreaterThan(calm.wind.gain * 4); expect(storm.wind.freq).toBeGreaterThan(calm.wind.freq); expect(storm.waves.gain).toBeGreaterThan(calm.waves.gain); expect(calm.rain.gain).toBe(0); expect(storm.rain.gain).toBeGreaterThan(.2);
+    expect(mix({ swell: 1 }).waves.gain).toBeGreaterThan(mix({ swell: -1 }).waves.gain); expect(mix({ wind: 30, gust: 1 }).wind.gain).toBeGreaterThan(mix({ wind: 30, gust: -1 }).wind.gain);
+    for (const k of ['roar', 'crackle']) { expect(calm[k].gain).toBe(0); expect(mix({ fire: 1 })[k].gain).toBeGreaterThan(mix({ fire: .4 })[k].gain); } expect(mix({ hail: 1 }).hail.gain).toBeGreaterThan(0);
+    for (const v of [NaN, Infinity, -Infinity, -50, 1e9, undefined]) for (const c of Object.values(mix({ wind: v, gust: v, swell: v, storm: v, rain: v, fire: v, hail: v }))) { expect(Number.isFinite(c.gain) && c.gain >= 0).toBe(true); expect(c.freq).toBeGreaterThan(0); }
+  });
+  it('開啟後依狀態即時調變，數值不變時不重複排程', () => {
+    const { a } = rig(); a.toggle(); const wind = a.channels.get('wind'), before = wind.goal; a.update(1, { wind: 45, storm: 1, rain: 1 }); expect(a.activeLayers).toEqual(['wind', 'waves', 'rain']); expect(wind.goal).toBeGreaterThan(before); expect(wind.gain.gain.calls.at(-1).slice(0, 2)).toEqual(['target', wind.goal]);
+    const n = wind.gain.gain.calls.length; for (let i = 0; i < 50; i++) a.update(1, { wind: 45, storm: 1, rain: 1 }); expect(wind.gain.gain.calls).toHaveLength(n);
+    a.update(1, { fire: .8 }); expect(a.activeLayers).toEqual(['wind', 'waves', 'fire']); a.update(1, { hail: 1 }); expect(a.activeLayers).toEqual(['wind', 'waves', 'hail']); a.dispose();
+  });
+  it('雷擊與撞擊為單發聲音，播完自動釋放，同時數量有上限', () => {
+    const { a, log } = rig(); a.toggle(); const base = log.nodes.length, v = a.strike(FLASHES); expect(v.sources).toHaveLength(FLASHES.length + 2); expect(a.activeLayers).toContain('thunder'); expect(v.sources.every(s => s.started === 1 && s.stopped === 1)).toBe(true);
+    a.impact({ solid: true, power: 1 }); a.impact({ solid: false, power: .3 }); expect(a.activeLayers).toContain('impact'); for (const q of [...a.voices]) for (const s of q.sources) s.onended?.(); expect(a.voices.size).toBe(0); expect(log.nodes.slice(base).every(n => n.disconnected > 0)).toBe(true); expect(a.activeLayers).toEqual([...BACKGROUND]);
+    for (let i = 0; i < 40; i++) a.impact(); expect(a.voices.size).toBeLessThanOrEqual(10); a.dispose();
+  });
+  it('模擬重設時平順關掉事故聲層，只留下背景層', () => {
+    const { a } = rig(); a.toggle(); a.update(1, FULL); const v = a.strike(FLASHES); a.impact(); expect(a.activeLayers).toEqual([...LAYERS]); a.reset(); expect(a.activeLayers).toEqual([...BACKGROUND]);
+    for (const k of ['rain', 'roar', 'crackle', 'hail']) expect(a.channels.get(k).gain.gain.calls.at(-1).slice(0, 2), k).toEqual(['target', 0]); expect(v.out.gain.calls.at(-1).slice(0, 2)).toEqual(['target', 0]); expect(v.sources.every(s => s.stopped === 2)).toBe(true); a.dispose();
+  });
+  it('dispose() 釋放全部節點與監聽器並關閉 AudioContext，之後不可再開啟', () => {
+    const { a, log, count } = rig(); a.toggle(); a.update(1, FULL); a.strike(FLASHES); a.impact(); a.dispose(); a.dispose();
+    expect(log.closed).toBe(1); expect(log.nodes.filter(n => !n.disconnected)).toEqual([]); expect(log.sources.every(s => s.stopped > 0)).toBe(true); expect([count('visibilitychange'), count('click')]).toEqual([0, 0]);
+    expect([a.disposed, a.muted, a.contextCreated, a.unlocked, a.activeLayers]).toEqual([true, true, false, false, []]); expect(a.toggle()).toBe(true); a.update(1, FULL); a.reset(); expect(log.contexts).toBe(1);
+  });
+  it('雜訊素材沒有 NaN、音量在範圍內，循環接縫沒有跳動', () => {
+    for (const [k, f] of Object.entries(NOISE)) { const d = f(8000, 2000, rng(3)); expect(d, k).toHaveLength(8000); let peak = 0; for (const v of d) { if (!Number.isFinite(v)) throw new Error(k); peak = Math.max(peak, Math.abs(v)); } expect(peak, k).toBeGreaterThan(.05); expect(peak, k).toBeLessThan(4); }
+    const d = NOISE.brown(8000, 2000, rng(3)); let step = 0; for (let i = 1; i < d.length; i++) step = Math.max(step, Math.abs(d[i] - d[i - 1])); expect(Math.abs(d[0] - d.at(-1))).toBeLessThanOrEqual(step * 1.5);
+  });
+  it('沒有任何音檔，AudioContext 只在 audio.js 建立，按鈕預設為關', () => {
+    for (const f of [...APP, 'index.html', 'sw.js']) expect(read(f), f).not.toMatch(/\.(mp3|wav|ogg|m4a|aac|flac)\b|<audio/i); for (const f of APP.filter(f => f !== 'audio.js')) expect(read(f), f).not.toMatch(/new \w*AudioContext/);
+    expect(read('index.html')).toContain('id="snd" aria-pressed="false">音效關<'); expect([tr('音效關', 'en'), tr('音效開', 'en')]).toEqual(['Sound Off', 'Sound On']); expect(read('sw.js')).toContain("CACHE = 'fpv-offline-v5'");
+  });
+});
+
+describe('v3 進階災害特效', () => {
+  const uniforms = () => ({ t: { value: 0 }, amp: { value: .03 }, level: { value: 0 } }), place = (_, x, y, z) => new THREE.Vector3(x, y, z);
+  // 非預設案場：1 座浮島、2 x 3 塊浮台
+  const tiny = () => { const blocks = []; for (let bz = 0; bz < 3; bz++) for (let bx = 0; bx < 2; bx++) blocks.push({ isl: 0, bx, bz, unit: bz, inv: 0, x: bx * 14, z: bz * 4 }); return { islands: [{ n: '甲', x: 0, z: 0, side: 1 }], grid: { bx: 2, bz: 3 }, blocks }; };
+  const rig = (site, scale = 1) => { const scene = new THREE.Scene(), e = new Effects(scene, site, uniforms(), rng(9)); e.setQuality(scale); return { scene, e }; };
+  const run = (e, s, o) => { for (let i = 0; i < Math.round(s * 60); i++) e.update(1 / 60, o); }, alive = p => p.items.filter(q => q.age < q.life);
+
+  it('範圍、發射位置與粒子上限都由案場設定算出', () => {
+    const d = effectsLayout(DEFAULT_SITE), t = effectsLayout(tiny()), rim = DEFAULT_SITE.grid; expect([d.islands.length, d.blocks, d.panels, d.edges.length]).toEqual([ISL.length, BLOCKS, MODS, ISL.length * 2 * (rim.bx + rim.bz)]); expect([t.islands.length, t.blocks, t.panels, t.edges.length]).toEqual([1, 6, 72, 10]);
+    for (const k in d.capacity) { expect(t.capacity[k], k).toBeGreaterThan(0); expect(t.capacity[k], k).toBeLessThan(d.capacity[k]); }
+    const { e } = rig({}); run(e, 1, { storm: 1, speed: 40, place }); e.hail({ x: 0, z: 0 }); run(e, 1, {}); expect(e.stats).toMatchObject({ islands: 0, panels: 0 }); for (const v of e.water.pos) if (!Number.isFinite(v)) throw new Error('空案場出現 NaN'); e.dispose();
+    expect(read('effects.js')).not.toMatch(/\b(4608|4,608|384|1600|160|136)\b/); // 案場數量不可寫死
+  });
+  it('三段畫質只縮放粒子上限與密度，補光燈固定存在', () => {
+    const live = {}; for (const [k, q] of Object.entries(QUALITY)) { const { e, scene } = rig(DEFAULT_SITE, q.particles), s = e.stats; for (const n of ['water', 'smoke', 'ember', 'debris']) expect(s.limits[n]).toBe(Math.round(s[n] * q.particles)); run(e, 1.5, { storm: 1, speed: 45, place }); live[k] = e.stats.live.water; expect(e.light.parent).toBe(scene); expect(e.light.isPointLight).toBe(true); e.dispose(); }
+    expect(live.high).toBeGreaterThan(live.balanced); expect(live.balanced).toBeGreaterThan(live.low); expect(live.low).toBeGreaterThan(0);
+    const v = { sun: { shadow: { mapSize: new THREE.Vector2(), map: null } }, r: { shadowMap: {}, setPixelRatio() { } }, pointScale() { }, dirty() { }, effects: { setQuality: vi.fn() } }; View.prototype.setQuality.call(v, 'low'); expect(v.effects.setQuality).toHaveBeenCalledWith(QUALITY.low.particles);
+  });
+  it('飛沫只在強風時出現，並順風飄散', () => {
+    const { e } = rig(tiny()); run(e, 1, { storm: .2, dir: [1, 0], speed: 10, place }); expect(e.stats.live.water).toBe(0); run(e, 1, { storm: 1, dir: [1, 0], speed: 45, place }); const L = alive(e.water); expect(L.length).toBeGreaterThan(5); expect(L.reduce((a, q) => a + q.vx, 0) / L.length).toBeGreaterThan(1); e.dispose();
+  });
+  it('雷擊補光瞬間最亮，隨即衰減到 0，天空照度同步衰減', () => {
+    expect(flashPulse(0)).toBe(1); expect(flashPulse(.2)).toBeLessThan(.1); expect(flashPulse(FLASHES[1])).toBeGreaterThan(.6); for (const t of [-1, 2, Infinity, NaN]) expect(flashPulse(t)).toBe(0);
+    const { e } = rig(tiny()); expect(e.light.intensity).toBe(0); e.strike({ x: 3, y: 1, z: 2 }); const peak = e.light.intensity; expect(peak).toBeGreaterThan(500); run(e, .15, {}); expect(e.light.intensity).toBeLessThan(peak * .3); run(e, 2, {}); expect(e.light.intensity).toBe(0); e.dispose();
+    const pmrem = { fromScene: () => ({ texture: {}, dispose() { } }), dispose() { } }, a = new Atmosphere({ toneMappingExposure: 1 }, new THREE.Scene(), { sun: { value: new THREE.Vector3() }, flash: { value: 0 } }, pmrem), n = a.pmremRebuilds; a.pulse(1); expect(a.glow).toBe(1); a.update(.1, 0, [0, 1]); expect(a.glow).toBeLessThan(.5); for (let i = 0; i < 60; i++) a.update(1 / 60, 0, [0, 1]); expect([a.glow, a.pmremRebuilds]).toEqual([0, n]); a.dispose();
+  });
+  it('冰雹落在設備上會反彈，落在水面會濺起水花，結束後清空', () => {
+    const { e } = rig(tiny()); e.hail({ x: 7, z: 4 }, 3, 50); run(e, 1.5, {}); expect(e.hailLevel).toBeGreaterThan(.5); expect(alive(e.water).some(q => q.kind === 'chip' && q.y > q.floor)).toBe(true); run(e, 12, {}); expect([e.hailLevel, e.stats.live.water]).toEqual([0, 0]);
+    e.hail({ x: 60, z: 0 }, 5, 50); run(e, 1.5, {}); const kinds = new Set(alive(e.water).map(q => q.kind)); expect(kinds.has('drop')).toBe(true); expect(kinds.has('chip')).toBe(false); e.dispose();
+  });
+  it('火災產生上升的熱煙與火星，重設後立即清空', () => {
+    const { e } = rig(tiny()), hot = [[0, 1, 0, 1]]; run(e, 3, { dir: [0, 1], speed: 6, hot }); const s = e.stats.live; expect(s.smoke).toBeGreaterThan(5); expect(s.ember).toBeGreaterThan(5); expect(Math.max(...alive(e.smoke).map(q => q.y))).toBeGreaterThan(6); expect(alive(e.ember).reduce((a, q) => a + q.vz, 0)).toBeGreaterThan(0);
+    e.clear(); expect(e.stats.live).toEqual({ water: 0, smoke: 0, ember: 0, debris: 0 }); run(e, .1, {}); expect(e.stats.live.smoke).toBe(0); e.dispose();
+  });
+  it('撞擊硬面爆散碎片，落水只有水花', () => {
+    const { e } = rig(tiny()); e.impact({ x: 7, y: .85, z: 4, solid: true, power: 1 }); run(e, .1, {}); expect(e.stats.live.debris).toBeGreaterThan(5); expect(e.stats.live.water).toBeGreaterThan(20); run(e, 8, {}); expect(e.stats.live).toEqual({ water: 0, smoke: 0, ember: 0, debris: 0 });
+    e.impact({ x: 60, y: -1.2, z: 0, solid: false, power: 1 }); run(e, .1, {}); expect(e.stats.live.debris).toBe(0); expect(e.stats.live.water).toBeGreaterThan(100); e.dispose();
+  });
+  it('雷擊與墜落同時觸發畫面特效與音效', () => {
+    const T = target(), v = { bolt: { geometry: { dispose() { } } }, effects: { strike: vi.fn() }, atmo: { pulse: vi.fn() }, audio: { strike: vi.fn() } }; View.prototype.strike.call(v, T); expect(v.effects.strike).toHaveBeenCalledWith(T); expect(v.atmo.pulse).toHaveBeenCalledWith(1); expect(v.audio.strike).toHaveBeenCalledWith(FLASHES);
+    const w = { obj: null, vcMat: new THREE.MeshBasicMaterial(), add: (g, m) => new THREE.Mesh(g, m), crash: View.prototype.crash, effects: { impact: vi.fn() }, audio: { impact: vi.fn() } }; View.prototype.drop.call(w, params('impactInc'), T); expect(w.effects.impact).not.toHaveBeenCalled(); w.objA.land();
+    const hit = w.effects.impact.mock.calls[0][0]; expect(hit).toMatchObject({ x: T.x, z: T.z, solid: true }); expect(hit.power).toBeGreaterThan(0); expect(hit.power).toBeLessThanOrEqual(1); expect(w.audio.impact).toHaveBeenCalledWith({ solid: true, power: hit.power });
+  });
+  it('陣風帶動浮台擺盪，斷纜的浮島整座漂移，其他浮島不受影響', () => {
+    const s = new Sim(), w = new Sway(DEFAULT_SITE), peak = a => Math.max(...a.map(Math.abs)), go = (sec, storm) => { for (let i = 0; i < sec * 60; i++) w.update(1 / 60, i / 60, s, storm); }; expect(gustAt(1, 0)).not.toBeCloseTo(gustAt(1, 40), 3);
+    go(2, 0); expect([peak(w.pitch), peak(w.roll), peak(w.heave), peak(w.drift)]).toEqual([0, 0, 0, 0]); go(3, .9); expect(peak(w.pitch)).toBeGreaterThan(.001); expect(peak(w.pitch)).toBeLessThanOrEqual(.12); expect(peak(w.drift)).toBe(0);
+    lines.forEach((l, i) => { if (l.isl === 0) s.ln[i].ok = 0; }); go(4, .9); expect(Math.abs(w.drift[1])).toBeGreaterThan(.01); expect(w.drift[3]).toBe(0);
+    const v = { blkData: new Float32Array(BLOCKS * 8), blkTex: {}, Q: new THREE.Quaternion(), tmp: new THREE.Vector3(), sway: w }; View.prototype.sync.call(v, s, 1); for (const b of [0, 50, BLOCKS - 1]) expect(v.blkData[b * 4 + 2] - s.z[b]).toBeCloseTo(b === BLOCKS - 1 ? 0 : w.drift[1], 4);
+    w.reset(); expect([peak(w.pitch), peak(w.drift)]).toEqual([0, 0]); expect(new Sway(tiny()).pitch).toHaveLength(6);
+  });
+  it('重建案場與 dispose() 會釋放全部幾何、材質與燈光', () => {
+    const scene = new THREE.Scene(); for (let i = 0; i < 5; i++) {
+      const e = new Effects(scene, i & 1 ? tiny() : DEFAULT_SITE, uniforms(), rng(2)), own = [e.soft, e.glow, e.water.geometry, e.smoke.geometry, e.ember.geometry, e.debris.geometry, e.debris.material, e.debris.mesh], freed = new Set(); own.forEach(o => o.addEventListener('dispose', () => freed.add(o)));
+      run(e, .2, { storm: 1, speed: 40, place }); e.dispose(); e.dispose(); e.update(.1, { storm: 1, place }); expect(freed.size).toBe(own.length); expect(scene.children).toHaveLength(0); expect(e.stats.disposed).toBe(true);
+    }
+    const o = () => ({ removeFromParent: vi.fn(), geometry: { dispose() { } }, material: { dispose() { } } }), d = { dispose() { } }, v = { audio: { dispose: vi.fn() }, effects: { dispose: vi.fn() }, pf: { o: o() }, ps: { o: o() }, rain: o(), bolt: o(), equipment: d, assets: d, blkTex: d, cMat: d, cab: [], sea: d, atmo: d, ctl: d, r: d }; View.prototype.dispose.call(v); expect(v.audio.dispose).toHaveBeenCalledOnce(); expect(v.effects.dispose).toHaveBeenCalledOnce();
   });
 });
 
