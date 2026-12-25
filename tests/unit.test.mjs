@@ -338,7 +338,7 @@ describe('v3 程序化音效', () => {
   });
   it('沒有任何音檔，AudioContext 只在 audio.js 建立，按鈕預設為關', () => {
     for (const f of [...APP, 'index.html', 'sw.js']) expect(read(f), f).not.toMatch(/\.(mp3|wav|ogg|m4a|aac|flac)\b|<audio/i); for (const f of APP.filter(f => f !== 'audio.js')) expect(read(f), f).not.toMatch(/new \w*AudioContext/);
-    expect(read('index.html')).toContain('id="snd" aria-pressed="false">音效關<'); expect([tr('音效關', 'en'), tr('音效開', 'en')]).toEqual(['Sound Off', 'Sound On']); expect(read('sw.js')).toContain("CACHE = 'fpv-offline-v7'");
+    expect(read('index.html')).toContain('id="snd" aria-pressed="false">音效關<'); expect([tr('音效關', 'en'), tr('音效開', 'en')]).toEqual(['Sound Off', 'Sound On']); expect(read('sw.js')).toContain("CACHE = 'fpv-offline-v8'");
   });
 });
 
@@ -588,7 +588,7 @@ describe('離線與零建置', () => {
 });
 
 describe('臺灣繁體中文', () => {
-  const FILES = ['index.html', ...APP, 'sw.js', 'README.md', 'PROJECT_NOTES.md', 'vitest.config.mjs', 'playwright.config.mjs', 'tests/unit.test.mjs', 'tests/parametric.test.mjs', 'tests/dynamic3d.test.mjs', 'tests/builder.test.mjs', 'tests/e2e.spec.mjs', 'tests/static-server.mjs', 'scripts/capture-v1-compare.mjs', 'package.json', '.github/workflows/ci.yml'];
+  const FILES = ['index.html', ...APP, 'sw.js', 'README.md', 'PROJECT_NOTES.md', 'vitest.config.mjs', 'playwright.config.mjs', 'tests/unit.test.mjs', 'tests/parametric.test.mjs', 'tests/dynamic3d.test.mjs', 'tests/builder.test.mjs', 'tests/stress-export.test.mjs', 'tests/e2e.spec.mjs', 'tests/static-server.mjs', 'scripts/capture-v1-compare.mjs', 'package.json', '.github/workflows/ci.yml'];
   // 以 Big5 標準字集判斷是否為繁體字，再補上剛好也收在 Big5 的常見簡體字（用跳脫碼，避免本檔出現簡體字）
   const big5 = new Set(), dec = new TextDecoder('big5');
   for (let a = 0xa4; a <= 0xf9; a++) for (let b = 0x40; b <= 0xfe; b++) { if (b > 0x7e && b < 0xa1) continue; const code = a << 8 | b; if (code > 0xc67e && code < 0xc940 || code > 0xf9d5) continue; big5.add(dec.decode(Uint8Array.of(a, b))); }

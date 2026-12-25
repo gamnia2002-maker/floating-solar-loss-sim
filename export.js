@@ -1,4 +1,6 @@
 // 理賠資料匯出：簡報摘要、JSON 與 CSV。純字串組裝，不依賴畫面，語系由參數決定
+import { PRICES, replacementCounts } from './plant.js';
+import { ASSETS, priceMap } from './assets.js';
 import { INC, list } from './fields.js';
 import { AUTHOR, DISCLAIMER, NOTICE, claim } from './claims.js';
 import { COLUMNS, adviceFor, plantScale } from './advice.js';
@@ -9,7 +11,50 @@ const marks = l => l === 'en' ? { c: ': ', j: ', ', e: '' } : { c: '：', j: '�
 
 // 一次事故的完整資料。date 由呼叫端傳入，讓輸出可重現
 export function record(sim, inputs, date) {
-  return { ...claim(sim, inputs), date, inc: sim.inc, name: INC[sim.inc][0], where: sim.T.name, conditions: list(sim.inc, sim.P), verdict: sim.verdict, events: sim.events.map(e => [e.t, e.text]), facts: sim.facts.map(f => [f[0], f[1]]) };
+  const result = claim(sim, inputs), prices = priceMap(sim.A);
+  const assets = Object.entries(replacementCounts(result.plant)).map(([id, count]) => ({
+    id, count, unitPrice: prices[id], amount: count * prices[id],
+  }));
+  return { ...result, assets, prices, date, inc: sim.inc, name: INC[sim.inc][0], where: sim.T.name, conditions: list(sim.inc, sim.P), verdict: sim.verdict, events: sim.events.map(e => [e.t, e.text]), facts: sim.facts.map(f => [f[0], f[1]]) };
+}
+
+const assetName = (id, l) => tr(ASSETS[id]?.t ?? PRICES[id][1], l);
+export function plantLines(R, l = lang) {
+  const { arraysPerIsland, panelsPerArray, invertersPerArray } = R.plant.config;
+  const layout = l === 'en'
+    ? `${arraysPerIsland} array${arraysPerIsland === 1 ? '' : 's'} per island, ${panelsPerArray} modules and ${invertersPerArray} inverter${invertersPerArray === 1 ? '' : 's'} per array`
+    : `每島 ${arraysPerIsland} 組陣列，每陣列 ${panelsPerArray} 片模組、${invertersPerArray} 台變流器`;
+  const extra = Object.keys(R.prices).filter(k => R.prices[k] !== PRICES[k][0] && !R.assets.some(a => a.id === k));
+  return [plantScale(R.plant, l), layout, `${tr('全場重置成本', l)} ${nt(R.plant.estimatedReplacementCost)}`,
+    ...R.assets.filter(a => a.id === 'module' || a.id === 'inv' || a.unitPrice !== PRICES[a.id][0]).map(a =>
+      `${assetName(a.id, l)} ${num(a.count)} × NT$ ${a.unitPrice.toLocaleString('en-US')} = ${nt(a.amount)}`),
+    ...extra.map(k => `${assetName(k, l)} ${tr('單價', l)} NT$ ${R.prices[k].toLocaleString('en-US')}`)];
+}
+
+export function reportAmounts(R, l = lang) {
+  const t = s => tr(s, l), { direct: d, consequential: c, amount } = R.dims.confirmed;
+  const bill = R.dims.rows.map(r => {
+    const name = r.model ? t(r.name) + (l === 'en' ? ` (${t(r.model)})` : `（${r.model}）`) : t(r.name);
+    const count = ['套', '台', '座'].includes(r.u) && r.n % 1 ? Math.round(r.n * 100) + '%' : qty(r.n, r.u, l);
+    return [name, count, R.prices[r.k].toLocaleString('en-US'), num(r.a + r.b)];
+  });
+  bill.push([t('合計'), '', '', num(amount)]);
+  return { plant: R.plant, plantLines: plantLines(R, l), total: nt(amount), d, c, dt: nt(d), ct: nt(c), bill };
+}
+
+// 基準保留當時的設定與單價，後續改價不能回寫 A。
+export function snapshot(sim, params = sim.P, R = record(sim)) {
+  const { confirmed, electrical, replacement } = R.dims;
+  return { inc: sim.inc, where: sim.T.name, P: structuredClone(params), A: structuredClone(sim.A), plant: R.plant, assets: R.assets, prices: R.prices,
+    t: confirmed.amount, d: confirmed.direct, c: confirmed.consequential, kw: electrical.kw, mods: confirmed.modules, T: replacement };
+}
+export function cmpRows(a, b, l = lang) {
+  return [['PD 損失合計', 't'], ['直接損失', 'd'], ['連帶損失', 'c'], ['全場重置成本', 'T'], ['停機容量（kWp）', 'kw'], ['受損模組（片）', 'mods']].map(([title, k]) => {
+    const money = k !== 'kw' && k !== 'mods', value = n => money ? Math.round(n) : +n.toFixed(3);
+    const x = value(a[k]), y = value(b[k]), diff = value(y - x);
+    return [tr(title, l) + (money ? ' (NT$)' : ''), x.toLocaleString('en-US'), y.toLocaleString('en-US'),
+      (diff > 0 ? '+' : '') + diff.toLocaleString('en-US')];
+  });
 }
 
 // 四個維度的顯示文字，面板、報告、摘要與 CSV 共用同一份
@@ -36,11 +81,12 @@ export function biRows(b, l = lang) {
 }
 
 export function briefing(R, l = lang) {
+  if (l === 'zh-TW') l = 'zh';
   const t = s => tr(s, l), m = marks(l), line = (a, b) => `${t(a)}${m.c}${b}`, T = R.dims.replacement, rows = a => a.map(r => `${r[0]}${m.c}${r[1]}${r[4] ? (l === 'en' ? ` (${r[4]})` : `（${r[4]}）`) : ''}`);
   return [
     l === 'en' ? `${t('水上型太陽能損失模擬')}: ${t('簡報摘要')}` : `【${t('水上型太陽能損失模擬')}】${t('簡報摘要')}`,
-    line('日期', R.date), ...(R.plant ? [plantScale(R.plant, l)] : []), line('事故', t(R.name)), line('位置', t(R.where)),
-    line('概要', `${t('毛 PD')} ${nt(R.pd.gross)}${m.j}${t('占重置成本')} ${pc(T > 0 ? R.pd.gross / T * 100 : 0)}`), ...(R.verdict ? [line('判定', t(R.verdict))] : []),
+    line('日期', R.date), ...plantLines(R, l), line('事故', t(R.name)), line('位置', t(R.where)),
+    line('概要', `${t('毛 PD')} ${nt(R.pd.gross)}${m.j}${t('占重置成本')} ${T > 0 ? pc(R.pd.gross / T * 100) : t('不適用')}`), ...(R.verdict ? [line('判定', t(R.verdict))] : []),
     line('事故條件', R.conditions.map(f => `${t(f[0])} ${t(f[1])}`).join(m.j)), '',
     t('四維損失分類'), line('警語', NOTICE[l] + m.e), ...describe(R.dims, l).map((d, i) => `${i + 1}. ${d.name}${m.c}${d.key}${l === 'en' ? ' (' : '（'}${itemText(d, l)}${l === 'en' ? ')' : '）'}`), '',
     t('PD 財物損失'), ...rows(pdRows(R.pd, l)), '',
@@ -53,7 +99,8 @@ export function toJSON(R, l = lang) {
   const t = s => tr(s, l), two = s => ({ zh: s, en: tr(s, 'en') }), D = R.dims, det = a => a.map(i => ({ id: i.id, label: t(i.label), count: i.n, unit: t(i.unit) }));
   return JSON.stringify({
     schema: 'floating-solar-loss-claims', version: 2, language: l === 'en' ? 'en' : 'zh-TW', date: R.date, author: AUTHOR, disclaimer: DISCLAIMER,
-    plant: R.plant,
+    plant: R.plant, plantConfig: R.plant.config, plantSummary: R.plant, currency: 'TWD', unitPrices: R.prices,
+    assets: R.assets.map(a => ({ ...a, name: assetName(a.id, l), unit: t(PRICES[a.id][2]) })),
     incident: { code: R.inc, name: two(R.name), location: t(R.where), assessment: t(R.verdict), conditions: R.conditions.map(f => ({ label: t(f[0]), value: t(f[1]) })), timeline: R.events.map(e => ({ time: t(e[0]), text: t(e[1]) })) },
     dimensions: {
       additive: false, notice: NOTICE,
@@ -62,7 +109,7 @@ export function toJSON(R, l = lang) {
       incidentExposure: { name: two('事故暴露'), replacementValue: r0(D.exposure.value), percentOfReplacement: r1(D.exposure.pct), modules: D.exposure.modules, islands: D.exposure.islands, details: det(D.exposure.items) },
       electricalUnavailability: { name: two('電氣不可用'), capacityKwp: r1(D.electrical.kw), percentOfStrings: r1(D.electrical.pct), strings: D.electrical.strings, damagedStrings: D.electrical.damagedStrings, idleStrings: D.electrical.idleStrings, details: det(D.electrical.items) },
     },
-    pd: { currency: 'TWD', gross: r0(R.pd.gross), deductible: { mode: R.pd.mode, fixedAmount: R.pd.fixed, percentOfGross: R.pd.pct, applied: r0(R.pd.applied) }, net: r0(R.pd.net), lines: D.rows.map(r => ({ item: t(r.name), model: t(r.model), quantity: r1(r.n * 10) / 10, unit: t(r.u), direct: r0(r.a), consequential: r0(r.b), amount: r0(r.a + r.b) })) },
+    pd: { currency: 'TWD', gross: r0(R.pd.gross), deductible: { mode: R.pd.mode, fixedAmount: R.pd.fixed, percentOfGross: R.pd.pct, applied: r0(R.pd.applied) }, net: r0(R.pd.net), lines: D.rows.map(r => ({ id: r.k, unitPrice: R.prices[r.k], item: t(r.name), model: t(r.model), quantity: r1(r.n * 10) / 10, unit: t(r.u), direct: r0(r.a), consequential: r0(r.b), amount: r0(r.a + r.b) })) },
     bi: { currency: 'TWD', unavailableKwp: r1(R.bi.unavailableKw), repairDays: R.bi.repairDays, waitingDays: R.bi.waitDays, payableDays: R.bi.payableDays, dailyRevenue: r0(R.bi.dailyRevenue), dailyRevenueSource: R.bi.isAuto ? 'automatic' : 'manual', gross: r0(R.bi.gross), waitingPeriodAmount: r0(R.bi.waiting), net: r0(R.bi.net) },
     advice: { zh: adviceFor(R.inc, 'zh', R.plant), en: adviceFor(R.inc, 'en', R.plant) },
   }, null, 2);
@@ -75,6 +122,7 @@ export function csvCell(v) {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 export function toCSV(R, l = lang) {
+  if (l === 'zh-TW') l = 'zh';
   const t = s => tr(s, l), four = t('四維損失分類'), pd = t('PD 財物損失'), bi = t('BI 營業中斷'), inc = t('事故'), note = NOTICE[l];
   const advice = adviceFor(R.inc, l, R.plant), p = R.plant, en = l === 'en';
   const scale = p ? [
@@ -86,7 +134,9 @@ export function toCSV(R, l = lang) {
   const rows = [
     ['區段', '項目', '數值', '單位', '說明'].map(t),
     [inc, t('日期'), R.date, '', ''], [inc, t('事故'), t(R.name), '', ''], [inc, t('位置'), t(R.where), '', ''], ...(R.verdict ? [[inc, t('判定'), t(R.verdict), '', '']] : []),
-    ...scale,
+    ...scale, [en ? 'Plant' : '案場', t('全場重置成本'), p.estimatedReplacementCost, 'NT$', ''],
+    ...Object.entries(R.prices).map(([id, price]) => [t('單價'), assetName(id, l), price, 'NT$', t(PRICES[id][2])]),
+    ...R.assets.map(a => [t('全場重置成本'), assetName(a.id, l), a.amount, 'NT$', `${a.count} × ${a.unitPrice}`]),
     ...R.conditions.map(f => [t('事故條件'), t(f[0]), t(f[1]), '', '']),
     [four, t('警語'), note, '', ''],
     ...describe(R.dims, l).flatMap(d => [[four, d.name, d.value, t(d.unit), note], ...d.items.map(i => [four, `${d.name} / ${i.label}`, i.n, t(i.unit), ''])]),

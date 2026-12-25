@@ -27,7 +27,7 @@ export const autoRevenue = kw => Math.round(safe(kw) * SUN_HOURS * TARIFF);
 
 // 淨 PD：自負額最多扣到毛 PD 為止，不會出現負數
 export function pdNet(gross, inputs) {
-  const p = fixInputs(inputs), g = safe(gross), deductible = p.dedMode === 'pct' ? g * p.dedPct / 100 : p.dedFixed, applied = Math.min(g, deductible);
+  const p = fixInputs(inputs), g = safe(gross, 0, Number.MAX_SAFE_INTEGER), deductible = p.dedMode === 'pct' ? g * p.dedPct / 100 : p.dedFixed, applied = Math.min(g, deductible);
   return { gross: g, mode: p.dedMode, fixed: p.dedFixed, pct: p.dedPct, deductible, applied, net: Math.max(0, g - applied) };
 }
 // 淨 BI：等待期最多扣到修復停機天數為止，可計天數不會出現負數

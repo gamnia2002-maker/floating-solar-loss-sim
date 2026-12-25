@@ -5,7 +5,7 @@
 <title>水上型太陽能損失模擬</title>
 <meta property="og:title" content="水上型太陽能損失模擬">
 <meta property="og:image" content="thumb.jpg">
-<meta name="claude:search" content="Interactive 3D model of a 2.53 MWp floating solar plant with four islands, HDPE floats, mooring lines, inverters, floating cables and an onshore PV station. Set asset models, specs and unit prices, pick one of eleven perils (typhoon, fire, impact, hail, earthquake, mooring, cable, lightning, station, theft, drawdown), tap any spot, compare two scenarios, draw a wind loss curve and save a PDF report. Realistic daylight scene, Traditional Chinese. 水上型太陽能 3D 損失模擬、浮動式光電案場。">
+<meta name="description" content="Interactive 3D model of a configurable floating solar plant with variable island counts, HDPE floats, mooring lines, inverters, floating cables and onshore PV stations. Set asset models, specs and unit prices, pick one of eleven perils (typhoon, fire, impact, hail, earthquake, mooring, cable, lightning, station, theft, drawdown), tap any spot, compare two scenarios, draw a wind loss curve and save a PDF report. Realistic daylight scene, Traditional Chinese. 水上型太陽能 3D 損失模擬、浮動式光電案場。">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="icon" href="data:,">
 <style>
@@ -56,8 +56,8 @@ h1,h2,h3,p{margin:0}
 <section id="stage" aria-label="3D 案場">
   <canvas id="cv" tabindex="0" aria-label="水上型太陽能案場 3D 模型，點任一位置觸發事故"></canvas>
   <div id="lab" aria-hidden="true"></div>
-  <div id="boot">正在建立 4,608 片模組的案場…</div>
-  <header id="head"><h1>水上型太陽能損失模擬</h1><p id="cap">4 座浮島、4,608 片、2.53 MWp</p><span id="offline-badge" role="status" hidden>離線展示已就緒</span></header>
+  <div id="boot">正在建立案場…</div>
+  <header id="head"><h1>水上型太陽能損失模擬</h1><p id="cap"></p><span id="offline-badge" role="status" hidden>離線展示已就緒</span></header>
   <div id="cams">
     <div id="lang" role="group" aria-label="語言 Language"><button class="g" data-l="zh" lang="zh-Hant-TW" aria-pressed="true" title="Traditional Chinese">ZH</button><button class="g" data-l="en" lang="en" aria-pressed="false" title="English">EN</button></div>
     <button class="g" id="snd" aria-pressed="false">音效關</button>
@@ -155,6 +155,8 @@ th{font-weight:500;color:var(--sub);text-align:left}
 td,th{padding:6px 0;border-bottom:1px solid var(--line);vertical-align:top}
 td small{display:block;color:var(--sub);font-size:13px;line-height:1.3}
 td+td,th+th{text-align:right;padding-left:10px;white-space:nowrap}
+#ctab{table-layout:fixed}
+#ctab td,#ctab th{white-space:normal;overflow-wrap:anywhere}
 #facts td+td,#cdiff td+td{white-space:normal}
 /* 四維損失與理賠試算：沿用面板既有的細線與字級，不加卡片 */
 .flag{margin:4px 0 8px;font-size:14px;line-height:1.45;font-weight:500;color:var(--hot)}
@@ -323,9 +325,9 @@ a{color:var(--hot)}
 <dialog id="dr" aria-labelledby="drh"><div class="bar"><h2 id="drh">損失報告</h2><button class="b k" id="dpdf" hidden>下載 PDF</button><button class="b" id="djpg" hidden>下載 3D 截圖</button><button class="b" id="rc">關閉</button></div><p class="note" id="rmsg" role="status"></p><div id="rp"></div></dialog>
 <dialog id="dt" aria-labelledby="dth"><h2 id="dth">匯出內容</h2><p class="note" id="dtm"></p><textarea id="dtx" readonly aria-labelledby="dth"></textarea><div class="row"><button class="b" id="dtc">關閉</button></div></dialog>
 <dialog id="dm" aria-labelledby="dmh"><h2 id="dmh">模型依據與限制</h2>
-<h3>標準案場配置</h3><ul><li>每單元 24 片（2 排 × 12 片）為一個組串，傾角 12 度，朝南。模組外形固定為 2,278 × 1,134 mm，改瓦數只改變容量與單價。</li><li>每座浮島 48 單元，接 4 台 Inverter，匯流後以浮式電纜送上岸。</li><li>全場 160 組繫纜與錨定，約每 MW 63 組。</li></ul>
+<h3>案場配置</h3><ul><li>每串最多 24 片模組，傾角 12 度，朝南。模組外形固定為 2,278 × 1,134 mm，改瓦數只改變容量與單價。</li><li>各陣列的組串接到所屬變流器，匯流後以浮式電纜送上岸。</li><li>繫纜與錨定數量依浮島尺寸與座數計算。</li></ul>
 <h3>計算方式</h3><ul>
-<li>颱風：風壓 ½ρV² 乘上受風係數與遮蔽折減。384 塊浮台、1,360 個連接點與 160 組繫纜逐步解力，超過容量就斷裂，載重自動轉移。</li>
+<li>颱風：風壓 ½ρV² 乘上受風係數與遮蔽折減。依案場配置對浮台、連接點與繫纜逐步解力，超過容量就斷裂，載重自動轉移。</li>
 <li>掀翻：上揚力大於自重、連接束制與繫纜下拉力時翻覆，後排成為新的迎風面。</li>
 <li>火災：每片模組累積受熱量，達門檻即引燃，受間距、風速與風向影響。變壓器油池火以點源輻射估算，損壞門檻 12.5 kW/m²，消防超過 60 分鐘才到則取 10。</li>
 <li>撞擊：動能 ½mv² 依距離分配，再依角度與硬度折減，超過資產設定的玻璃與浮筒門檻即損壞。水面漂撞由外緣吸收能量。</li>
