@@ -1,7 +1,7 @@
 // 理賠資料匯出：簡報摘要、JSON 與 CSV。純字串組裝，不依賴畫面，語系由參數決定
 import { INC, list } from './fields.js';
 import { AUTHOR, DISCLAIMER, NOTICE, claim } from './claims.js';
-import { ADVICE, COLUMNS, adviceFor } from './advice.js';
+import { COLUMNS, adviceFor, plantScale } from './advice.js';
 import { lang, num, qty, tr } from './i18n.js';
 
 const nt = v => `NT$ ${num(v)}`, pc = v => `${v.toFixed(1)}%`, r1 = v => Math.round(v * 10) / 10, r0 = Math.round;
@@ -39,7 +39,7 @@ export function briefing(R, l = lang) {
   const t = s => tr(s, l), m = marks(l), line = (a, b) => `${t(a)}${m.c}${b}`, T = R.dims.replacement, rows = a => a.map(r => `${r[0]}${m.c}${r[1]}${r[4] ? (l === 'en' ? ` (${r[4]})` : `（${r[4]}）`) : ''}`);
   return [
     l === 'en' ? `${t('水上型太陽能損失模擬')}: ${t('簡報摘要')}` : `【${t('水上型太陽能損失模擬')}】${t('簡報摘要')}`,
-    line('日期', R.date), line('事故', t(R.name)), line('位置', t(R.where)),
+    line('日期', R.date), ...(R.plant ? [plantScale(R.plant, l)] : []), line('事故', t(R.name)), line('位置', t(R.where)),
     line('概要', `${t('毛 PD')} ${nt(R.pd.gross)}${m.j}${t('占重置成本')} ${pc(T > 0 ? R.pd.gross / T * 100 : 0)}`), ...(R.verdict ? [line('判定', t(R.verdict))] : []),
     line('事故條件', R.conditions.map(f => `${t(f[0])} ${t(f[1])}`).join(m.j)), '',
     t('四維損失分類'), line('警語', NOTICE[l] + m.e), ...describe(R.dims, l).map((d, i) => `${i + 1}. ${d.name}${m.c}${d.key}${l === 'en' ? ' (' : '（'}${itemText(d, l)}${l === 'en' ? ')' : '）'}`), '',
@@ -53,6 +53,7 @@ export function toJSON(R, l = lang) {
   const t = s => tr(s, l), two = s => ({ zh: s, en: tr(s, 'en') }), D = R.dims, det = a => a.map(i => ({ id: i.id, label: t(i.label), count: i.n, unit: t(i.unit) }));
   return JSON.stringify({
     schema: 'floating-solar-loss-claims', version: 2, language: l === 'en' ? 'en' : 'zh-TW', date: R.date, author: AUTHOR, disclaimer: DISCLAIMER,
+    plant: R.plant,
     incident: { code: R.inc, name: two(R.name), location: t(R.where), assessment: t(R.verdict), conditions: R.conditions.map(f => ({ label: t(f[0]), value: t(f[1]) })), timeline: R.events.map(e => ({ time: t(e[0]), text: t(e[1]) })) },
     dimensions: {
       additive: false, notice: NOTICE,
@@ -63,7 +64,7 @@ export function toJSON(R, l = lang) {
     },
     pd: { currency: 'TWD', gross: r0(R.pd.gross), deductible: { mode: R.pd.mode, fixedAmount: R.pd.fixed, percentOfGross: R.pd.pct, applied: r0(R.pd.applied) }, net: r0(R.pd.net), lines: D.rows.map(r => ({ item: t(r.name), model: t(r.model), quantity: r1(r.n * 10) / 10, unit: t(r.u), direct: r0(r.a), consequential: r0(r.b), amount: r0(r.a + r.b) })) },
     bi: { currency: 'TWD', unavailableKwp: r1(R.bi.unavailableKw), repairDays: R.bi.repairDays, waitingDays: R.bi.waitDays, payableDays: R.bi.payableDays, dailyRevenue: r0(R.bi.dailyRevenue), dailyRevenueSource: R.bi.isAuto ? 'automatic' : 'manual', gross: r0(R.bi.gross), waitingPeriodAmount: r0(R.bi.waiting), net: r0(R.bi.net) },
-    advice: ADVICE[R.inc],
+    advice: { zh: adviceFor(R.inc, 'zh', R.plant), en: adviceFor(R.inc, 'en', R.plant) },
   }, null, 2);
 }
 
@@ -75,16 +76,25 @@ export function csvCell(v) {
 }
 export function toCSV(R, l = lang) {
   const t = s => tr(s, l), four = t('四維損失分類'), pd = t('PD 財物損失'), bi = t('BI 營業中斷'), inc = t('事故'), note = NOTICE[l];
+  const advice = adviceFor(R.inc, l, R.plant), p = R.plant, en = l === 'en';
+  const scale = p ? [
+    ['裝置容量', 'Capacity', p.mwp, 'MWp'], ['浮島', 'Islands', p.config.islands, '座'],
+    ['每島陣列數', 'Arrays per island', p.config.arraysPerIsland, '組'], ['每陣列模組片數', 'Modules per array', p.config.panelsPerArray, '片'],
+    ['模組', 'Modules', p.totalPanels, '片'], ['每陣列變流器台數', 'Inverters per array', p.config.invertersPerArray, '台'],
+    ['變流器', 'Inverters', p.inverters, '台'], ['岸上電站', 'PV stations', p.pvStations, '座'],
+  ].map(([zh, english, n, unit]) => [en ? 'Plant' : '案場', en ? english : zh, n, t(unit), '']) : [];
   const rows = [
     ['區段', '項目', '數值', '單位', '說明'].map(t),
     [inc, t('日期'), R.date, '', ''], [inc, t('事故'), t(R.name), '', ''], [inc, t('位置'), t(R.where), '', ''], ...(R.verdict ? [[inc, t('判定'), t(R.verdict), '', '']] : []),
+    ...scale,
     ...R.conditions.map(f => [t('事故條件'), t(f[0]), t(f[1]), '', '']),
     [four, t('警語'), note, '', ''],
     ...describe(R.dims, l).flatMap(d => [[four, d.name, d.value, t(d.unit), note], ...d.items.map(i => [four, `${d.name} / ${i.label}`, i.n, t(i.unit), ''])]),
     ...R.dims.rows.map(r => [pd, r.model ? `${t(r.name)} (${t(r.model)})` : t(r.name), r0(r.a + r.b), 'NT$', `${t('數量')} ${qty(r1(r.n * 10) / 10, r.u, l)}`]),
     ...pdRows(R.pd, l).map(r => [pd, r[0], r[2], t(r[3]), r[4]]),
     ...biRows(R.bi, l).map(r => [bi, r[0], r[2], t(r[3]), r[4]]),
-    ...COLUMNS.flatMap(c => adviceFor(R.inc, l)[c.id].map((s, i) => [c[l], `${i + 1}`, s, '', ''])),
+    ...(advice.inventory ? [[COLUMNS[2][l], en ? 'Inventory' : '清冊', advice.inventory, '', '']] : []),
+    ...COLUMNS.flatMap(c => advice[c.id].map((s, i) => [c[l], `${i + 1}`, s, '', ''])),
     [t('聲明'), '', DISCLAIMER[l], '', ''], [t('製作'), '', AUTHOR, '', ''],
   ];
   return BOM + rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
