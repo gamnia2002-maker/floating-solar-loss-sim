@@ -175,6 +175,13 @@ describe('v3 環境與光影', () => {
     a.set('typhoon', .7); a.set('afterStorm', 1, 3.5); a.set('clearAfternoon'); run(6); expect(a.mode).toBe('clearAfternoon');
     for (const k in MOODS.clearAfternoon) [a.s[k]].flat().forEach((v, i) => expect(v).toBeCloseTo([MOODS.clearAfternoon[k]].flat()[i], 6));
   });
+  it('開頭幾幀 age 為負值時，沒有停留時間的天候切換仍立即生效', () => {
+    const pmrem = { fromScene: () => ({ texture: {}, dispose() { } }), dispose() { } }, a = new Atmosphere({ toneMappingExposure: 1 }, new THREE.Scene(), { sun: { value: new THREE.Vector3() }, flash: { value: 0 } }, pmrem);
+    a.update(-.03, 0, [0, 1]); expect(a.age).toBeLessThan(0); // 第一幀時間戳早於起始時間時，age 會是負值
+    a.set(...moodFor('typhoonInc', {}, .5)); expect([a.mode, a.next]).toEqual(['typhoon', null]);
+    a.update(-.01, 0, [0, 1]); a.set('afterStorm', 1, 3.5); expect([a.mode, a.next && a.next.mode]).toEqual(['typhoon', 'afterStorm']); // 有停留時間的切換仍照舊延後
+    a.dispose();
+  });
 });
 
 describe('v3 設備外觀與資產生命週期', () => {
