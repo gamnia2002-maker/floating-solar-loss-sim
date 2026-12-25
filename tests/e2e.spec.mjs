@@ -323,6 +323,91 @@ test.describe('v4.0 Round 2 動態 3D 案場重建', () => {
   });
 });
 
+// ---- v4.0 第 3 輪：自訂案場編輯器 ----
+const FIELDS = ['islands', 'arraysPerIsland', 'panelsPerArray', 'invertersPerArray', 'pvStations'];
+const PRESETS = { small: [2, 4, 240, 1, 1], standard: [4, 4, 288, 1, 1], large: [10, 5, 240, 2, 3] };
+const LIMIT = { zh: '全場模組不得超過 12,000 片。', en: 'The plant cannot exceed 12,000 panels.' };
+const draftOf = page => page.evaluate(F => F.map(k => { const n = +document.getElementById(`bn-${k}`).value, r = +document.getElementById(`br-${k}`).value; return n === r ? n : [n, r]; }), FIELDS);
+// 以目前的資產單價另外計算預期成本，與畫面上的文字比對
+const expected = (page, c) => page.evaluate(async ([F, c]) => { const { derivePlantSummary } = await import(new URL('plant.js', location.href).href); return 'NT$ ' + Math.round(derivePlantSummary(Object.fromEntries(F.map((k, i) => [k, c[i]])), window.__fpv.A).estimatedReplacementCost).toLocaleString(); }, [FIELDS, c]);
+// 記住目前的案場與 3D 群組。物件沒有更換就代表沒有重建
+const keep = page => page.evaluate(() => { window.__kept = [window.__fpv.plant, window.__fpv.view.land, window.__fpv.sim]; });
+const kept = page => page.evaluate(() => [window.__fpv.plant, window.__fpv.view.land, window.__fpv.sim].every((v, i) => v === window.__kept[i]));
+const slide = (page, k, v) => page.locator(`#br-${k}`).evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }, String(v));
+
+test.describe('v4.0 Round 3 自訂案場編輯器：桌機 1440x900', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test('v4.0 Round 3 範本、滑桿與上限只改草稿，不重建 3D', async ({ page }) => {
+    test.setTimeout(wait(400000)); await open(page, 'low'); await keep(page); await page.click('#t-plt'); await expect(page.locator('#p-plt')).toBeVisible(); await tidy(page);
+    expect(await draftOf(page)).toEqual(PRESETS.standard); await expect(page.locator('#bpre [data-p="standard"]')).toHaveAttribute('aria-pressed', 'true'); await expect(page.locator('#bst')).toHaveText('草稿與目前案場相同');
+    for (const [k, panels] of [['small', '1,920'], ['large', '12,000'], ['standard', '4,608']]) {
+      await page.click(`#bpre [data-p="${k}"]`); expect(await draftOf(page), k).toEqual(PRESETS[k]); await expect(page.locator('#bpan')).toHaveText(`${panels} / 12,000 片`); await expect(page.locator('#bpre [aria-pressed="true"]')).toHaveCount(1); await expect(page.locator(`#bpre [data-p="${k}"]`)).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#bst')).toHaveText(k === 'standard' ? '草稿與目前案場相同' : '草稿尚未套用'); await expect(page.locator('#bcost')).toHaveText(await expected(page, PRESETS[k])); await expect(page.locator('#bgo')).toBeEnabled();
+    }
+    // 滑桿與數值欄位雙向同步，鍵盤一次移動一個步進
+    await slide(page, 'islands', 6); await expect(page.locator('#bn-islands')).toHaveValue('6'); await expect(page.locator('#bmode')).toHaveText('自訂配置'); await expect(page.locator('#bpre [aria-pressed="true"]')).toHaveCount(0);
+    await page.fill('#bn-arraysPerIsland', '3'); await expect(page.locator('#br-arraysPerIsland')).toHaveValue('3');
+    await page.focus('#br-panelsPerArray'); await page.keyboard.press('ArrowRight'); await expect(page.locator('#bn-panelsPerArray')).toHaveValue('300');
+    await page.fill('#bn-panelsPerArray', '9999'); await page.press('#bn-panelsPerArray', 'Tab'); await expect(page.locator('#bn-panelsPerArray')).toHaveValue('576'); await page.fill('#bn-pvStations', ''); await page.press('#bn-pvStations', 'Tab'); await expect(page.locator('#bn-pvStations')).toHaveValue('1');
+    // 6 × 3 × 576 = 10,368 片可以套用，8 座浮島則超過上限
+    await expect(page.locator('#berr')).toBeHidden(); await expect(page.locator('#bgo')).toBeEnabled(); await slide(page, 'islands', 8);
+    for (const l of ['zh', 'en']) {
+      await page.click(`#lang [data-l="${l}"]`); await expect(page.locator('#berr')).toBeVisible(); await expect(page.locator('#berr')).toHaveText(LIMIT[l]); await expect(page.locator('#bgo')).toBeDisabled(); await expect(page.locator('#bbar')).toHaveClass(/over/);
+      expect(await draftOf(page)).toEqual([8, 3, 576, 1, 1]); await tidy(page); if (l === 'en') expect(await leftover(page)).toEqual([]);
+    }
+    await page.click('#lang [data-l="zh"]'); expect(await kept(page)).toBe(true); expect(await debug(page)).toMatchObject({ islands: 4, panels: 4608 });
+    await page.click('#bstd'); expect(await draftOf(page)).toEqual(PRESETS.standard); await expect(page.locator('#berr')).toBeHidden(); await expect(page.locator('#bgo')).toBeEnabled(); expect(await kept(page)).toBe(true); // 已是標準案場，只同步草稿
+  });
+
+  test('v4.0 Round 3 套用重建、資產單價連動、新案場事故與還原標準案場', async ({ page }) => {
+    test.setTimeout(wait(600000)); await open(page, 'low'); await finished(page, 'impactInc'); await expect(page.locator('#body')).toBeVisible();
+    await page.click('#t-plt'); await page.click('#bpre [data-p="small"]'); expect(await debug(page)).toMatchObject({ simInc: 'impactInc', panels: 4608 });
+    await page.click('#bgo'); await expect.poll(async () => (await debug(page)).panels).toBe(1920); expect(await debug(page)).toMatchObject({ islands: 2, simInc: null, simPlaying: false, equipmentStats: { instances: { panels: 1920 } } });
+    await expect(page.locator('#cap')).toHaveText('2 座浮島、1,920 片、1.06 MWp'); await expect(page.locator('#bst')).toHaveText('草稿與目前案場相同'); await expect(page.locator('#body')).toBeHidden(); await expect(page.locator('#rt')).toHaveText('尚未發生事故');
+    // 草稿改為標準，已套用的仍是小型：兩邊的成本都隨單價變動
+    await page.click('#bpre [data-p="standard"]'); await page.click('#t-ast'); await expect(page.locator('#a1')).toHaveText('1.06 MWp'); const old = [await page.locator('#a2').textContent(), await page.locator('#bcost').textContent(), await page.locator('#bnow').textContent()];
+    await page.click('#d-module summary'); await page.fill('#a-module-price', '9000'); const now = [await page.locator('#a2').textContent(), await page.locator('#bcost').textContent(), await page.locator('#bnow').textContent()]; now.forEach((t, i) => expect(t).not.toBe(old[i]));
+    expect(now[1]).toBe(await expected(page, PRESETS.standard)); expect(now[2]).toContain(await expected(page, PRESETS.small)); await page.click('#sets [data-s="pro"]'); expect(await page.locator('#bcost').textContent()).toBe(await expected(page, PRESETS.standard)); expect((await debug(page)).panels).toBe(1920);
+    // 新案場的事故有非零損失
+    await page.evaluate(() => { const { plant: p, set, fire } = window.__fpv, b = p.bid(1, 1, 5), id = b * 12 + 3, B = p.blocks[b]; set('impactInc'); fire({ kind: 'module', id, name: p.modName(id), x: B.x, y: .7, z: B.z }); });
+    await expect.poll(async () => { const d = await debug(page); return d.simInc === 'impactInc' && d.simDone && !d.simPlaying; }, { timeout: wait(120000) }).toBe(true); expect(await page.evaluate(() => JSON.parse(window.__fpv.exported('json')).pd.gross)).toBeGreaterThan(0); await expect(page.locator('#sum')).not.toHaveText('NT$ 0');
+    await page.click('#t-plt'); await page.click('#bstd'); await expect.poll(async () => (await debug(page)).panels).toBe(4608); expect(await debug(page)).toMatchObject({ islands: 4, stations: 1, simInc: null }); expect(await draftOf(page)).toEqual(PRESETS.standard); await expect(page.locator('#cap')).toHaveText(/^4 座浮島、4,608 片/);
+  });
+
+  test('v4.0 Round 3 大型案場全景：維修碼頭與 PV Station 1 的標籤不重疊', async ({ page }) => {
+    test.setTimeout(wait(600000)); await open(page, 'low'); await page.click('#t-plt'); await page.click('#bpre [data-p="large"]'); await page.click('#bgo'); await expect.poll(async () => (await debug(page)).panels).toBe(12000);
+    for (const [l, a, b] of [['zh', '維修碼頭', 'PV Station 1'], ['en', 'Service dock', 'PV Station 1']]) {
+      await page.locator(`#lang [data-l="${l}"]`).click(); const n = await page.evaluate(() => window.__fpv.view.fc); await expect.poll(() => page.evaluate(() => window.__fpv.view.fc), { timeout: wait(180000) }).toBeGreaterThan(n + 2);
+      const boxes = await page.locator('#lab span').evaluateAll(s => s.filter(e => e.style.display !== 'none').map(e => { const r = e.getBoundingClientRect(); return [e.textContent, r.left, r.top, r.right, r.bottom]; })); const names = boxes.map(q => q[0]); expect(names).toContain(a); expect(names).toContain(b);
+      const hit = boxes.flatMap((p, i) => boxes.slice(i + 1).filter(q => p[1] < q[3] && q[1] < p[3] && p[2] < q[4] && q[2] < p[4]).map(q => `${p[0]} / ${q[0]}`)); expect(hit, l).toEqual([]);
+    }
+  });
+});
+
+test.describe('v4.0 Round 3 自訂案場編輯器：iPhone 390x844', () => {
+  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+
+  test('v4.0 Round 3 抽屜內操作範本、滑桿與套用，切換語系不破版也不重設', async ({ page }) => {
+    test.setTimeout(wait(600000)); await open(page, 'low'); await expect(page.locator('#panel')).toHaveAttribute('data-snap', 'peek'); expect((await page.locator('#stage').boundingBox()).height / 844).toBeGreaterThan(.88);
+    await page.tap('#t-plt'); await expect(page.locator('#panel')).toHaveAttribute('data-snap', 'half'); await expect(page.locator('#p-plt')).toBeVisible(); await page.tap('#grab'); await expect(page.locator('#panel')).toHaveAttribute('data-snap', 'full'); await expect.poll(() => page.locator('#panel').evaluate(e => e.getBoundingClientRect().height)).toBeGreaterThan(780);
+    const fits = async () => {
+      await tidy(page); const tabs = await page.locator('#tabs button').evaluateAll(b => b.map(e => { const r = e.getBoundingClientRect(); return [r.top, r.height, e.scrollWidth - e.clientWidth, r.right]; })); expect(tabs).toHaveLength(5);
+      for (const [top, h, extra, right] of tabs) { expect(top).toBe(tabs[0][0]); expect(h).toBeGreaterThanOrEqual(44); expect(h).toBeLessThan(52); expect(extra).toBeLessThanOrEqual(0); expect(right).toBeLessThanOrEqual(390.5); }
+      expect(await page.evaluate(() => [...document.querySelectorAll('#p-plt *')].filter(e => e.checkVisibility()).map(e => [e.id || e.tagName, e.getBoundingClientRect()]).filter(([, r]) => r.width && (r.left < -.5 || r.right > innerWidth + .5)).map(([n]) => n))).toEqual([]);
+      for (const h of await page.locator('#p-plt button, #p-plt input[type=number]').evaluateAll(b => b.map(e => e.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44); await expect(page.locator('#bgo')).toBeInViewport({ ratio: .95 });
+    };
+    await fits(); await keep(page); await page.tap('#bpre [data-p="large"]'); await slide(page, 'islands', 3); await slide(page, 'pvStations', 2); expect(await draftOf(page)).toEqual([3, 5, 240, 2, 2]); expect(await kept(page)).toBe(true);
+    await page.tap('#bgo'); await expect.poll(async () => (await debug(page)).panels).toBe(3600); expect(await debug(page)).toMatchObject({ islands: 3, stations: 2, inverters: 30 });
+    await keep(page); await slide(page, 'arraysPerIsland', 6); // 留下一份尚未套用的草稿
+    for (const [l, state] of [['en', 'Draft not applied yet'], ['zh', '草稿尚未套用']]) {
+      // 抽屜全開時工具列有一部分被蓋住，直接觸發按鈕的點擊事件
+      await page.locator(`#lang [data-l="${l}"]`).evaluate(e => e.click()); await expect(page.locator('#bst')).toHaveText(state); await fits(); expect(await draftOf(page)).toEqual([3, 6, 240, 2, 2]); expect(await kept(page)).toBe(true); if (l === 'en') expect(await leftover(page)).toEqual([]);
+    }
+    await page.tap('#bstd'); await expect.poll(async () => (await debug(page)).panels).toBe(4608); expect(await draftOf(page)).toEqual(PRESETS.standard); await expect(page.locator('#panel')).toHaveAttribute('data-t', 'plt');
+  });
+});
+
 for (const [width, height] of [[390, 844], [375, 667]]) test.describe(`iPhone ${width}x${height}`, () => {
   test.use({ viewport: { width, height }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
 
