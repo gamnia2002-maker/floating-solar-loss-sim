@@ -11,11 +11,13 @@ import { INC, OBJ, fixP, list } from '../fields.js';
 import { hasCJK, qty, tr } from '../i18n.js';
 import { BLOCKS, ISL, MODS, PRICES, UNITS, acbs, bid, blocks, inverters, lines, modName, pins, station, trunks } from '../plant.js';
 import { Sim } from '../sim.js';
+import { Atmosphere, DEFAULT_MOOD, MOODS, moodFor } from '../atmosphere.js';
 import { QUALITY, View, wave } from '../view.js';
+import { WAVE_GLSL, WAVE_LAYERS, evaluateWaveHeight } from '../water.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const read = f => readFileSync(ROOT + f, 'utf8');
-const APP = ['advice.js', 'app.js', 'assets.js', 'claims.js', 'curve.js', 'export.js', 'fields.js', 'i18n.js', 'plant.js', 'report.js', 'sim.js', 'view.js'];
+const APP = ['advice.js', 'app.js', 'assets.js', 'atmosphere.js', 'claims.js', 'curve.js', 'export.js', 'fields.js', 'i18n.js', 'plant.js', 'report.js', 'sim.js', 'view.js', 'water.js'];
 const PURE = ['advice.js', 'claims.js', 'export.js', 'i18n.js'];
 const INCIDENTS = ['typhoonInc', 'fireInc', 'impactInc', 'hailInc', 'quakeInc', 'mooringInc', 'cableInc', 'lightningInc', 'stationInc', 'theftInc', 'drawInc'];
 
@@ -138,6 +140,38 @@ describe('三段畫質', () => {
     expect(rate(1)).toBe(1);
     expect(Math.abs(rate(.75) - .75)).toBeLessThan(.03);
     expect(Math.abs(rate(.4) - .4)).toBeLessThan(.03);
+  });
+});
+
+describe('v3 環境與光影', () => {
+  it('水面著色器與浮台浮力使用同一組波浪', () => {
+    expect(wave).toBe(evaluateWaveHeight);
+    // 從產生的 GLSL 讀回每一層的參數，重算高度後要與 CPU 相同
+    const gl = [...WAVE_GLSL.matchAll(/a=p\.x\*\((.+?)\)\+p\.y\*\((.+?)\)\+time\*\((.+?)\); s\+=vec3\(sin\(a\),cos\(a\)\*\((.+?)\),cos\(a\)\*\((.+?)\)\)\*\((.+?)\);/g)].map(m => m.slice(1).map(Number));
+    expect(gl).toHaveLength(WAVE_LAYERS.length);
+    for (const [kx, kz, , dx, dz] of gl) expect([dx, dz]).toEqual([kx, kz]);
+    for (const [x, z, t] of [[0, 0, 0], [-52, -66, 3.7], [88, 70, 412.5]]) expect(gl.reduce((y, [kx, kz, w, , , m]) => y + Math.sin(x * kx + z * kz + t * w) * m, 0) * .3).toBeCloseTo(wave(x, z, t, .3), 12);
+  });
+  it('11 種事故各有天候，預設為晴朗午後', () => {
+    expect(DEFAULT_MOOD).toBe('clearAfternoon');
+    const used = INCIDENTS.map(k => moodFor(k, fixP(k, {}), .5)[0]); expect(new Set(used).size).toBe(INCIDENTS.length); for (const m of used) expect(m in MOODS && m !== DEFAULT_MOOD, m).toBe(true);
+    for (const m of Object.values(MOODS)) { expect(Object.keys(m).sort()).toEqual(Object.keys(MOODS.clearAfternoon).sort()); expect(m.elev).toBeGreaterThanOrEqual(24); }
+  });
+  it('環境貼圖：快取、節流，且替換時一定釋放舊的 RenderTarget', () => {
+    const live = new Set(); let peak = 0, built = 0;
+    const pmrem = { fromScene() { const t = { texture: {}, dispose: () => expect(live.delete(t)).toBe(true) }; live.add(t); built++; peak = Math.max(peak, live.size); return t; }, dispose: vi.fn() };
+    const scene = new THREE.Scene(), glass = new THREE.MeshStandardMaterial(), a = new Atmosphere({ toneMappingExposure: 1 }, scene, { sun: { value: new THREE.Vector3() }, flash: { value: 0 } }, pmrem), run = n => { for (let i = 0; i < n; i++) a.update(1 / 60, 0, [0, 1]); };
+    a.receive(glass); run(600); expect([a.mode, built, live.size]).toEqual(['clearAfternoon', 1, 1]); // 天候不變就不重建
+    for (let i = 0; i < 30; i++) { const n = built; a.set(...moodFor(INCIDENTS[i % 11], {}, .5)); run(300); expect(built - n).toBe(2); expect(glass.envMap).toBe(scene.environment); expect(live.size).toBe(1); }
+    const n = built; for (let i = 0; i < 60; i++) { a.set(...moodFor(INCIDENTS[i % 11], {}, .5)); run(1); } expect(built).toBe(n); // 快速連點時不重建
+    expect(peak).toBe(1); expect([a.pmremRebuilds, a.pmremDisposals, a.activeEnvTargets]).toEqual([built, built - 1, 1]);
+    a.dispose(); expect([live.size, a.activeEnvTargets, a.pmremDisposals]).toEqual([0, 0, built]); expect(scene.environment).toBeNull(); expect(glass.envMap).toBeNull(); expect(pmrem.dispose).toHaveBeenCalledOnce();
+  });
+  it('風暴結束後天候延遲切換，重設則立即回到晴朗', () => {
+    const pmrem = { fromScene: () => ({ texture: {}, dispose() { } }), dispose() { } }, a = new Atmosphere({ toneMappingExposure: 1 }, new THREE.Scene(), { sun: { value: new THREE.Vector3() }, flash: { value: 0 } }, pmrem), run = s => { for (let i = 0; i < s * 60; i++) a.update(1 / 60, 0, [0, 1]); };
+    a.set('thunderstorm'); run(1); a.set('afterStorm', 1, 3.5); expect(a.mode).toBe('thunderstorm'); run(3); expect(a.mode).toBe('afterStorm');
+    a.set('typhoon', .7); a.set('afterStorm', 1, 3.5); a.set('clearAfternoon'); run(6); expect(a.mode).toBe('clearAfternoon');
+    for (const k in MOODS.clearAfternoon) [a.s[k]].flat().forEach((v, i) => expect(v).toBeCloseTo([MOODS.clearAfternoon[k]].flat()[i], 6));
   });
 });
 

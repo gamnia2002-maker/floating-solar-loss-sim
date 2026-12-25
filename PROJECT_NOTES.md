@@ -22,6 +22,8 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 | `sim.js` | 損失模擬引擎，純計算，不依賴畫面 |
 | `curve.js` | 在 Worker 計算風速損失曲線 |
 | `view.js` | Three.js 場景與三段畫質 |
+| `water.js` | V3：水面著色器，以及 CPU 與 GPU 共用的波浪參數 |
+| `atmosphere.js` | V3：天空、天候設定與動態環境反射貼圖 |
 | `report.js` | A4 報告與 PDF |
 | `claims.js` | V2：四維損失分類、PD 自負額、BI 等待期，純計算 |
 | `advice.js` | V2：11 種事故的中英文損防、減損與蒐證建議 |
@@ -32,7 +34,8 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 
 ### 不可違反的紅線
 
-- 不重寫 3D 物理引擎，不重建 3D 模型。
+- 不重寫 3D 物理引擎，不重建 3D 模型。V3 第 2 輪的設備外觀更新是唯一例外，範圍見「V3 三輪藍圖」。
+- 永久凍結以下五個檔案，任何版本都不可改動，連一個位元組都不行：`sim.js`、`claims.js`、`advice.js`、`report.js`、`export.js`。完工前用 `git diff --name-only` 確認清單裡沒有它們。
 - 不改成 React 或 TypeScript，不加入任何前端建置步驟。
 - 不新增第 12 種事故。
 - 介面與文件使用臺灣繁體中文，不使用簡體字與破折號。英文介面同樣不使用破折號。
@@ -62,7 +65,7 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 
 任何畫質檔位、任何裝置都不可關閉或簡化以下效果。
 
-1. **浮台動態**：波浪起伏與彈簧連動永遠保留。浮台高度由 `view.js` 的 `wave()` 每幀更新，浮台之間的連動由 `sim.js` 的連接件與繫纜計算。
+1. **浮台動態**：波浪起伏與彈簧連動永遠保留。浮台高度由 `view.js` 的 `wave()` 每幀更新，波形與水面共用 `water.js` 的 `WAVE_LAYERS`，浮台之間的連動由 `sim.js` 的連接件與繫纜計算。
 2. **事故演出**：動態火光 PointLight、46 m 高空墜落衝擊、颱風斜雨與浮台翻覆永遠保留。
 3. **真實陰影**：`shadowMap.enabled` 永遠為 `true`。要省效能只能降低陰影貼圖解析度，不可關閉陰影。
 
@@ -76,9 +79,10 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 
 - 規格寫在 `view.js` 的 `QUALITY`，由 `setQuality(tier)` 即時套用。切換時丟棄舊的陰影貼圖，下一幀以新尺寸重建，不影響模擬與鏡頭。
 - 非關鍵粒子只指火焰與煙霧的粒子。斜雨不減量，火光 PointLight 的亮度與位置也不受粒子比率影響。
-- 陰影的 `bias` 與 `normalBias` 隨解析度調整，避免低解析度出現條紋。
+- V3 起另外依檔位調整水面細波層數（7、5、4）、雲層雜訊層數（5、4、3）與水面雲影（省電檔不畫）。水面網格與大波浪在各檔位完全相同。
+- 陰影的 `bias` 與 `normalBias` 隨解析度調整，避免低解析度出現條紋。`bias` 另外隨太陽仰角放大。
 - 使用者的選擇存在 localStorage 的 `fpv-quality`，值為 `high`、`balanced` 或 `low`。
-- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`lang`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。
+- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`lang`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。V3 新增 `atmosphereMode`、`pmremRebuilds`、`pmremDisposals`、`activeEnvTargets`、`waterShaderActive`、`skyShaderActive`，後兩項只有在著色器連結成功且實際畫過之後才為 `true`。
 
 ## 手機底部抽屜
 
@@ -154,15 +158,47 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 - CSV：開頭有 UTF-8 BOM，換行為 CRLF，依 RFC 4180 跳脫，每列固定 5 欄。以等號、加號、減號或 @ 開頭的文字會加上單引號，避免被試算表當成公式。
 - 報告每一頁都附有純文字內容，供螢幕報讀與自動化測試使用。
 
+## V3 環境、設備與特效
+
+### V3 三輪藍圖
+
+| 輪次 | 範圍 | 狀態 |
+|---|---|---|
+| Round 1 | 環境與光影：水面、天空、天候、環境反射 | 已實作，完整回歸通過，待 Gary Chen 審查，尚未合併 |
+| Round 2 | 設備建模與細節：太陽能板、浮筒、Inverter 等外觀 | 未開始 |
+| Round 3 | 後製特效與音效，例如泛光。音效預設靜音，由使用者自行開啟 | 未開始 |
+
+每一輪都受紅線、三大避坑守則與五個凍結檔案約束，不提前做下一輪的內容。
+
+### Round 1：水面 `water.js`
+
+- `WAVE_LAYERS` 是唯一的波浪參數來源，共 5 層，前 3 層與 V2 相同。`evaluateWaveHeight(x, z, t, amp)` 供浮台、碼頭與船使用，`WAVE_GLSL` 由同一份參數自動產生，不可手寫另一份。
+- 波數、頻率、方向、振幅、時間與水位都共用，所以浮台會貼著水面。單元測試會從 GLSL 讀回參數與 CPU 比對。
+- 大波浪只有垂直疊加，刻意不加 Gerstner 的水平位移。加了之後固定座標的水面高度無法直接求得，浮台就會與水面錯開。尖銳的浪峰改以片段著色器的細波法線呈現。
+- 著色包含菲涅耳反射、太陽鏡面、浪尖白沫、水深吸收、岸邊淺水與水花、閃電，並保留 X 光透視。反射使用與天空相同的函式，倒影與天空一致。
+
+### Round 1：天候 `atmosphere.js`
+
+- 預設為晴朗午後 `clearAfternoon`。11 種事故各有一組天候，對照表是 `WEATHER`，顏色、太陽、霧、雲與水色都寫在 `MOODS`。按「案場復原」會回到晴朗午後，風災、雷擊與冰雹結束後轉為 `afterStorm`。
+- 天候之間以指數平滑過渡。太陽仰角不可低於 24 度，否則省電檔的陰影會出現條紋。
+- 天空以光學厚度近似 Rayleigh 與 Mie 散射，端點顏色由天候設定給定，不是完整的大氣積分。
+- 環境反射由 `THREE.PMREMGenerator` 從離屏的天空場景產生，規則如下：
+  - 以天候、強度與過渡階段為鍵值，鍵值相同就沿用。每次切換最多重建兩次，間隔至少 0.4 秒，不可每幀重建。
+  - 先對舊的 `WebGLRenderTarget` 呼叫 `dispose()` 再產生新的，任何時刻最多一張，`activeEnvTargets` 不會超過 1。
+  - `PMREMGenerator` 只建立一個並重複使用，內部另有一張固定的暫存貼圖，不隨切換次數增加。
+- Three.js 0.170 使用 `scene.environment` 時會忽略材質的 `envMapIntensity`。太陽能板需要獨立的反射強度，所以透過 `receive()` 直接掛 `envMap`，重建時一併更新。
+- `Water`、`Atmosphere` 與 `View` 都有 `dispose()`。
+
 ## 離線展示
 
 頁面載入時沒有任何外部網路請求。唯一的外部網址是「模型依據」裡的參考案例，使用者點擊才會開啟。
 
-`sw.js` 目前的快取版本為 `fpv-offline-v2`，預先快取以下檔案：
+`sw.js` 目前的快取版本為 `fpv-offline-v3`，預先快取以下檔案：
 
 - `./`、`index.html`、`thumb.jpg`
 - `app.js`、`assets.js`、`curve.js`、`fields.js`、`plant.js`、`report.js`、`sim.js`、`view.js`
 - V2 新增：`advice.js`、`claims.js`、`export.js`、`i18n.js`
+- V3 新增：`water.js`、`atmosphere.js`
 - `vendor/three/three.module.min.js`
 - `vendor/three/addons/controls/OrbitControls.js`
 
@@ -185,6 +221,8 @@ npm run test:e2e
 
 - `npm test`：Vitest，檢查案場規模、11 種事故、物理核心、畫質規格、離線檔案清單，以及文字是否有簡體字、破折號或公司名稱。V2 另外檢查四維不可相加、自負額與 BI 的極端輸入、建議完整性、引擎輸出的英文對照，以及 JSON 與 CSV 格式。
 - `npm run test:e2e`：Playwright，以 Chromium 與 SwiftShader 執行，內建本地靜態伺服器。涵蓋桌機 1440x900、iPhone 390x844 與 375x667、三段畫質、抽屜手勢與離線重載。V2 另外涵蓋語系切換、試算即時重算、複製與匯出、中英文報告，以及手機版面。
+- V3 新增：單元測試檢查水面與浮台波浪一致、11 種天候齊全、環境貼圖的快取與釋放。瀏覽器測試連續切換 20 次事故，確認沒有 `webglcontextlost`、沒有錯誤，且舊的環境貼圖都已釋放。
+- 2026-12-25 Round 1 完整回歸：Vitest 157 項全數通過；Playwright 20 項全數通過，0 失敗，0 略過，耗時 27.6 分鐘。其中「預設晴朗午後，連續切換 20 次事故不洩漏環境貼圖」通過，耗時 3.1 分鐘。五個凍結檔案 SHA-256 與基準一致。
 - SwiftShader 以 CPU 算圖，瀏覽器測試需要數分鐘。它不能代表真實手機的 GPU 效能，上線前仍應以實機確認流暢度與安全區。
 - GitHub Actions 的 `.github/workflows/ci.yml` 會在 push 與 pull request 時執行兩組測試。
 
@@ -204,12 +242,16 @@ npm run test:e2e
 - 三段 GPU 畫質
 - Vitest、Playwright 與 GitHub Actions 保護網
 
-### V2：理賠專業化、雙語與匯出（本版）
+### V2：理賠專業化、雙語與匯出
 
 - 四維損失分類、PD 自負額與 BI 等待期試算
 - 11 種事故的中英文損防、減損與蒐證建議
 - 完整中英文介面與報告
 - 簡報摘要、JSON 與 CSV 匯出
+
+### V3：環境、設備與特效（開發中）
+
+- Round 1 環境與光影、Round 2 設備建模與細節、Round 3 後製特效與音效（預設靜音）。內容見「V3 三輪藍圖」
 
 ### 後續候選方向，尚未定案
 
@@ -224,6 +266,7 @@ npm run test:e2e
 | 項目 | 內容 |
 |---|---|
 | 正式版本 | V2：理賠專業化、雙語與匯出，已上線 |
+| 開發中 | V3 Round 1：環境與光影，分支 `feat/v3-r1-env-lighting`，尚未合併 |
 | V2 分支 | `feature/v2-claims-bilingual-export`（PR #2，分支 commit `4f7d811`） |
 | PR #2 合併 commit | `b389f29620e11242dfd5e8f4991cdf0d5ce2391f` |
 | PR #2 CI | 保護網測試 run `51318888175`（pull_request）通過 |
