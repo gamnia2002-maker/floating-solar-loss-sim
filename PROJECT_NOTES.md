@@ -399,7 +399,7 @@ D(q) = q·d + max(|q·r| / (t × a), |q·u| / t)
 - `tests/e2e.spec.mjs` 新增 3 項，名稱含 `v4.0 Round 2`：三種規模重建、大型案場的颱風與火災、反覆重建的 GPU 記憶體。記憶體測試依「小型、標準、大型、標準、小型、標準」重建，逐步印出 `geometries` 與 `textures`，並要求同一種案場每次數值相同，最後的標準案場等於初次載入。
 - 2026-12-25 Stage R2-A 實測結果：Vitest **282／282** 全數通過；Playwright `v4.0 Round 2` 3 項新測試 **3／3** 全數通過（含大型 10 座浮島／12,000 片颱風與火災演出、陰影與火光保留驗證）。
 - 實測 GPU 記憶體（`renderer.info.memory`，`small → standard → large → standard → small → standard`）：初次載入 `geometries 92, textures 20` → `small (88, 20)` → `standard (92, 20)` → `large (142, 20)` → `standard (92, 20)` → `small (88, 20)` → `standard (92, 20)`，零持續成長、零 GPU 記憶體洩漏，共用貼圖與材質釋放數為 0。
-- 全套 Playwright 回歸預計於 Stage R2-B 執行，通過後再開立 PR #7。
+- 2026-12-25 Stage R2-B 完整回歸：Playwright 28 項全數通過（既有 25 項加 v4.0 Round 2 新增 3 項），0 失敗，0 略過，耗時 44.3 分鐘。Vitest 再次確認 282／282 全數通過。PR #7 送交複核，尚未合併，也未部署。
 
 ## 離線展示
 
@@ -480,7 +480,7 @@ npm run test:e2e
 ### v4.0：參數化案場（開發中）
 
 - 第 1 輪涵蓋案場設定、設備配線、空間鄰接索引與理賠試算。
-- 第 2 輪涵蓋 3D 場景重建、自動取景、陰影範圍與 GPU 資源釋放。Stage R2-A 已完成並通過 Vitest 282／282 與新 3D Playwright 3／3，待 Stage R2-B 完整回歸。
+- 第 2 輪涵蓋 3D 場景重建、自動取景、陰影範圍與 GPU 資源釋放。Stage R2-A 與 R2-B 已完成，Vitest 282／282 與完整 Playwright 28／28 全數通過，PR #7 待複核，尚未合併。
 
 ### 後續候選方向，尚未定案
 
