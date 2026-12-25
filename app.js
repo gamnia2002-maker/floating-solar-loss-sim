@@ -1,4 +1,4 @@
-import { blocks, inverters, trunks, station, PRICES, UNITS, ISL, MODS } from './plant.js';
+import { blocks, inverters, trunks, station, PRICES, ISL, MODS } from './plant.js';
 import { Sim } from './sim.js';
 import { ASSETS, FEES, SETS, grade, assetSet, fixAssets, total, kwp, kwac, stringKw, cost } from './assets.js';
 import { INC, OBJ, shown, text, list, fixP } from './fields.js';
@@ -86,7 +86,7 @@ $('al').addEventListener('input', aedit); $('al').addEventListener('change', e =
 // ---- 結果 ----
 const lump = u => ['套', '台', '座'].includes(u), qty = r => lump(r.u) && r.n % 1 ? Math.round(r.n * 100) + '%' : amount(r.n, r.u);
 function stale() { const s = !!sim.inc && !playing && (specOnly(A) !== specOnly(sim.A) || cur === sim.inc && JSON.stringify(P[cur]) !== simP); $('stale').hidden = !s; $('report').disabled = $('base').disabled = s || playing; $('copy').disabled = $('xjson').disabled = $('xcsv').disabled = playing; cnote(); return s; }
-const offText = e => e.n ? `${e.n} / ${UNITS} 串停機，約 ${Math.round(e.n * stringKw(sim.A)).toLocaleString()} kWp。其中 ${e.bad} 串本身受損，${e.idle} 串設備完好但電送不出去。` : '全場維持發電。';
+const offText = e => e.n ? `${e.n} / ${sim.plant.UNITS} 串停機，約 ${Math.round(e.panels * sim.A.module.P / 1000).toLocaleString()} kWp。其中 ${e.bad} 串本身受損，${e.idle} 串設備完好但電送不出去。` : '全場維持發電。';
 const dmg = c => [['破裂', 1], ['脫落', 2], ['燒毀', 3], ['突波', 4], ['失竊', 5]].filter(x => c[x[1]]).map(x => `${x[0]} ${c[x[1]].toLocaleString()} 片`).join('、') || '0 片';
 const pctText = (t, T) => { const p = t / T * 100; return `占重置成本 ${big(T)} 的 ${p > 0 && p < .1 ? '不到 0.1' : p.toFixed(1)}%`; };
 function result(full) {
@@ -142,8 +142,8 @@ const cro = new ResizeObserver(() => draw()); cro.observe($('curve'));
 // ---- 報告 ----
 let dl = null, rep = null, shot = null;
 const today = () => { const d = new Date(); return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`; };
-function reportData() { const B = cost(sim, sim.A), T = total(sim.A), b = snapNow(), full = crv && crv.pts.length === WINDS.length; const en = lang === 'en', two = a => a.map(r => r.map(c => tr(c))), R = claim(sim, C), a = adviceFor(sim.inc, lang), per = u => amount(1, u).slice(2);
-  return { date: today(), inc: tr(INC[sim.inc][0]), where: tr(sim.T.name), shot, total: nt(B.t), pct: tr(pctText(B.t, T)), d: B.d, c: B.c, dt: nt(B.d), ct: nt(B.c), verdict: tr(sim.verdict), off: tr(offText(sim.elec)),
+function reportData() { const B = cost(sim, sim.A), T = total(sim.A, sim.plant), b = snapNow(), full = crv && crv.pts.length === WINDS.length; const en = lang === 'en', two = a => a.map(r => r.map(c => tr(c))), R = claim(sim, C), a = adviceFor(sim.inc, lang), per = u => amount(1, u).slice(2);
+  return { plant: R.plant, date: today(), inc: tr(INC[sim.inc][0]), where: tr(sim.T.name), shot, total: nt(B.t), pct: tr(pctText(B.t, T)), d: B.d, c: B.c, dt: nt(B.d), ct: nt(B.c), verdict: tr(sim.verdict), off: tr(offText(sim.elec)),
     notice: NOTICE[lang] + (en ? '' : '。'), disclaimer: DISCLAIMER[lang] + (en ? '' : '。'), dims: describe(R.dims).map(d => [d.name, d.key, itemText(d)]), claim: [...pdRows(R.pd), ...biRows(R.bi)].map(r => [r[0], r[1], r[4]]), claimNet: [2, 9], advice: { cols: COLUMNS.map(c => c[lang]), rows: a.loss.map((_, i) => COLUMNS.map(c => a[c.id][i])) },
     cond: two(list(sim.inc, JSON.parse(simP))), log: two(sim.events.map(e => [e.t, e.text])), facts: two(facts()), bill: [...B.rows.map(r => [r.model ? tr(r.name) + (en ? ` (${tr(r.model)})` : `（${r.model}）`) : tr(r.name), qty(r), sim.A[r.k].price.toLocaleString(), Math.round(r.a + r.b).toLocaleString()]), [tr('合計'), '', '', Math.round(B.t).toLocaleString()]], cmp: base && !same(base, b) ? { diff: diffs(base, b), rows: cmpRows(base, b) } : null, curve: full ? { pts: sorted(crv), ref: ref ? sorted(ref) : null, max: Math.max(1e6, ...crv.pts.map(p => p.t), ...(ref?.pts || []).map(p => p.t)), note: tr(`颱風，風從${DIRS[crv.dir]}方，繫固「${crv.moor}」剩餘強度 ${crv.lineK}%，位置：${crv.where}。`) } : null, assets: [...Object.keys(ASSETS).map(k => [tr(ASSETS[k].t), [tr(sim.A[k].name), ...ASSETS[k].specs.map(s => `${tr(s[1])} ${sim.A[k][s[0]].toLocaleString()} ${tr(s[2])}`)].join(en ? ', ' : '，'), `${sim.A[k].price.toLocaleString()} / ${per(ASSETS[k].u)}`]), ...FEES.map(k => [tr(PRICES[k][1]), '', `${sim.A[k].price.toLocaleString()} / ${per(PRICES[k][2])}`])] }; }
 $('report').onclick = async () => { rep = null; $('dpdf').disabled = true; $('rp').textContent = ''; say('rmsg', '正在排版…'); $('dr').showModal(); $('dr').scrollTop = 0; try { shot = view ? view.shot(sim, clockT) : null; const { pages } = await import('./report.js'); rep = await pages(reportData()); $('rp').replaceChildren(...rep.flatMap((c, i) => { const m = new Image(), t = document.createElement('div'); m.src = c.toDataURL('image/jpeg', .85); m.alt = tr(`報告第 ${i + 1} 頁`); t.className = 'sr'; t.textContent = rep.text[i]; return [m, t]; })); say('rmsg', `共 ${rep.length} 頁。`); $('dpdf').disabled = false; } catch (e) { console.error(e); say('rmsg', '報告產生失敗，請再試一次。'); } };

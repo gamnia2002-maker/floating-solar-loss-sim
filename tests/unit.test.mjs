@@ -588,7 +588,7 @@ describe('離線與零建置', () => {
 });
 
 describe('臺灣繁體中文', () => {
-  const FILES = ['index.html', ...APP, 'sw.js', 'README.md', 'PROJECT_NOTES.md', 'vitest.config.mjs', 'playwright.config.mjs', 'tests/unit.test.mjs', 'tests/e2e.spec.mjs', 'tests/static-server.mjs', 'scripts/capture-v1-compare.mjs', 'package.json', '.github/workflows/ci.yml'];
+  const FILES = ['index.html', ...APP, 'sw.js', 'README.md', 'PROJECT_NOTES.md', 'vitest.config.mjs', 'playwright.config.mjs', 'tests/unit.test.mjs', 'tests/parametric.test.mjs', 'tests/e2e.spec.mjs', 'tests/static-server.mjs', 'scripts/capture-v1-compare.mjs', 'package.json', '.github/workflows/ci.yml'];
   // 以 Big5 標準字集判斷是否為繁體字，再補上剛好也收在 Big5 的常見簡體字（用跳脫碼，避免本檔出現簡體字）
   const big5 = new Set(), dec = new TextDecoder('big5');
   for (let a = 0xa4; a <= 0xf9; a++) for (let b = 0x40; b <= 0xfe; b++) { if (b > 0x7e && b < 0xa1) continue; const code = a << 8 | b; if (code > 0xc67e && code < 0xc940 || code > 0xf9d5) continue; big5.add(dec.decode(Uint8Array.of(a, b))); }

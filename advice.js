@@ -107,4 +107,20 @@ export const ADVICE = {
     ['Preserve water level curves, gate operation logs and notification correspondence', 'Record grounding locations, bed levels and float deformation by aerial and ground survey', 'List torn connectors, twisted modules and strained cables separately, unit by unit'],
   ]),
 };
-export const adviceFor = (inc, lang) => ADVICE[inc]?.[lang === 'en' ? 'en' : 'zh'] ?? null;
+// 供蒐證清冊、簡報及報告共用，數量採事故當時的案場設定。
+export function plantScale(plant, lang) {
+  const { config, totalPanels, mwp, inverters, pvStations } = plant.summary ?? plant;
+  const n = totalPanels.toLocaleString('en-US');
+  if (lang === 'en') {
+    const label = (v, word) => `${v} ${word}${v === 1 ? '' : 's'}`;
+    return `${mwp} MWp, ${label(config.islands, 'island')}, ${n} modules, ${label(inverters, 'inverter')}, ${label(pvStations, 'PV station')}`;
+  }
+  return `${mwp} MWp、${config.islands} 座浮島、${n} 片模組、${inverters} 台變流器、${pvStations} 座岸上電站`;
+}
+export function adviceFor(inc, lang, plant) {
+  const a = ADVICE[inc]?.[lang === 'en' ? 'en' : 'zh'] ?? null;
+  if (!a || !plant) return a;
+  const scale = plantScale(plant, lang);
+  const inventory = lang === 'en' ? `Check equipment IDs against the plant inventory (${scale}).` : `請依案場清冊（${scale}）核對設備編號。`;
+  return { ...a, inventory };
+}

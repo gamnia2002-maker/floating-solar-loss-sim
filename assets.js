@@ -1,5 +1,5 @@
 // 資產型號、規格與單價。等級為通用示意，不代表任何品牌；使用者可改成自己的型號
-import { PRICES, UNITS, MODS, INVS, tiv } from './plant.js';
+import { PRICES, DEFAULT_PLANT, tiv } from './plant.js';
 // 規格：[代號, 名稱, 單位, 最小, 最大, 步進, 作用說明]
 export const ASSETS = {
   module: { t: '太陽能模組', u: '片', specs: [['P', '功率', 'W', 300, 800, 5, '決定裝置容量'], ['glass', '玻璃耐撞能量', 'J', 5, 200, 1, '撞擊與冰雹'], ['wind', '壓塊耐風壓', 'Pa', 1000, 6000, 100, '颱風時模組是否飛脫'], ['kv', '耐突波電壓', 'kV', 4, 30, 1, '雷擊'], ['fr', '耐燃係數', '倍', .5, 3, .1, '越大越不易延燒']],
@@ -29,6 +29,6 @@ export function fixAssets(a) {
   return d;
 }
 export const priceMap = A => Object.fromEntries(Object.keys(PRICES).map(k => [k, A[k].price]));
-export const total = A => tiv(priceMap(A));
-export const kwp = A => MODS * A.module.P / 1000, kwac = A => INVS * A.inv.kw, stringKw = A => 24 * A.module.P / 1000;
-export function cost(sim, A) { const rows = sim.bill().map(r => { const [, n, u] = PRICES[r.k], X = ASSETS[r.k]; return { k: r.k, name: X ? X.t : n, model: X ? A[r.k].name : '', u, n: r.d + r.c, a: r.d * A[r.k].price, b: r.c * A[r.k].price }; }).sort((x, y) => y.a + y.b - x.a - x.b); const d = rows.reduce((s, r) => s + r.a, 0), c = rows.reduce((s, r) => s + r.b, 0); return { rows, d, c, t: d + c }; }
+export const total = (A, plant = DEFAULT_PLANT) => tiv(priceMap(A), plant);
+export const kwp = (A, plant = DEFAULT_PLANT) => plant.MODS * A.module.P / 1000, kwac = (A, plant = DEFAULT_PLANT) => plant.INVS * A.inv.kw, stringKw = A => 24 * A.module.P / 1000;
+export function cost(sim, A = sim.A) { const rows = sim.bill().map(r => { const [, n, u] = PRICES[r.k], X = ASSETS[r.k]; return { k: r.k, name: X ? X.t : n, model: X ? A[r.k].name : '', u, n: r.d + r.c, a: r.d * A[r.k].price, b: r.c * A[r.k].price }; }).sort((x, y) => y.a + y.b - x.a - x.b); const d = rows.reduce((s, r) => s + r.a, 0), c = rows.reduce((s, r) => s + r.b, 0); return { rows, d, c, t: d + c }; }
