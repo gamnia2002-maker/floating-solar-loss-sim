@@ -118,7 +118,7 @@ export class Atmosphere {
   // 切換天候。hold 大於 0 時，目前的天候至少維持這麼多秒才切換
   set(mode, strength = 1, hold = 0) {
     if (!MOODS[mode]) mode = DEFAULT_MOOD; if (mode === DEFAULT_MOOD) strength = 1;
-    if (hold > this.age) { this.next = { mode, strength, hold }; return; }
+    if (hold > 0 && hold > this.age) { this.next = { mode, strength, hold }; return; } // 沒有指定停留時間就不延後，開頭幾幀 age 可能因時間戳差距而為負值
     const q = Math.round(Math.max(0, Math.min(1, strength)) * 10) / 10, key = `${mode}:${q}`; this.next = null; this.age = 0; if (key === this.key) return;
     this.key = key; this.mode = mode; this.goal = blend(copyMood(CLEAR), MOODS[mode], q); this.gap = 1;
   }

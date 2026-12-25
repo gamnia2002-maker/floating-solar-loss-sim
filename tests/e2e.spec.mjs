@@ -6,6 +6,7 @@ import { startServer } from './static-server.mjs';
 const TIERS = { high: [2, 2048, 1], balanced: [1.5, 1024, .75], low: [1, 512, .4] };
 const INCIDENTS = ['typhoonInc', 'fireInc', 'impactInc', 'hailInc', 'quakeInc', 'mooringInc', 'cableInc', 'lightningInc', 'stationInc', 'theftInc', 'drawInc'];
 const MID = (2 * 96 + 8 * 6 + 2) * 12 + 3; // 浮島 C 中央的模組
+const wait = ms => ms * (process.env.CI ? 2 : 1); // 與 playwright.config.mjs 相同的倍率，只延長最長等待時間
 
 let server, problems, external;
 test.beforeEach(async ({ context, page }) => {
@@ -20,7 +21,7 @@ test.afterEach(async () => {
   expect(problems, 'console 與 page 錯誤').toEqual([]);
 });
 
-const ready = page => page.waitForFunction(() => window.__fpvDebug && !document.getElementById('boot') && window.__fpv.view.fc > 1, null, { timeout: 120000 });
+const ready = page => page.waitForFunction(() => window.__fpvDebug && !document.getElementById('boot') && window.__fpv.view.fc > 1, null, { timeout: wait(120000) });
 // tier 有值時先寫入偏好，讓與畫質無關的測試用省電檔加速
 async function open(page, tier) {
   if (tier) await page.addInitScript(t => { if (!localStorage.getItem('fpv-quality')) localStorage.setItem('fpv-quality', t); }, tier);
@@ -35,7 +36,7 @@ const started = (page, inc) => expect.poll(async () => { const d = await debug(p
 const NORTH = { kind: 'water', name: '浮島 A 北側水面', x: -52, y: 0, z: -72 };
 const NOTE = { zh: '各維度獨立呈現，不可直接相加', en: 'Each dimension is reported independently and must not be summed.' };
 const DISCLAIMER = { zh: '示範假設參數，不代表實際保險賠款', en: 'Illustrative assumptions only; not actual insurance indemnity.' };
-const finished = async (page, inc) => { await fireAt(page, inc); await expect.poll(async () => { const d = await debug(page); return d.simInc === inc && d.simDone && !d.simPlaying; }, { timeout: 120000 }).toBe(true); };
+const finished = async (page, inc) => { await fireAt(page, inc); await expect.poll(async () => { const d = await debug(page); return d.simInc === inc && d.simDone && !d.simPlaying; }, { timeout: wait(120000) }).toBe(true); };
 // 頁面上殘留的中日韓文字，包含收合區塊、對話框與無障礙標籤
 const leftover = page => page.evaluate(() => {
   const re = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/, out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -78,7 +79,7 @@ test.describe('桌機 1440x900', () => {
     await open(page, 'low');
     await page.click('#inc button[data-k="fireInc"]');
     const at = await page.evaluate(id => { const { sim, view } = window.__fpv, [x, z] = sim.mpos(id), p = view.tmp.clone().set(x, .62, z).project(view.cam), r = document.getElementById('cv').getBoundingClientRect(); return [r.left + (p.x + 1) / 2 * r.width, r.top + (1 - p.y) / 2 * r.height]; }, MID);
-    await expect(async () => { await page.mouse.click(...at); await expect.poll(async () => (await debug(page)).simPlaying, { timeout: 5000 }).toBe(true); }).toPass({ timeout: 60000 });
+    await expect(async () => { await page.mouse.click(...at); await expect.poll(async () => (await debug(page)).simPlaying, { timeout: 5000 }).toBe(true); }).toPass({ timeout: wait(60000) });
     await started(page, 'fireInc');
     await page.click('#pause');
     const before = await debug(page); expect(before.fire).toBeGreaterThan(0);
@@ -100,7 +101,7 @@ test.describe('桌機 1440x900', () => {
     // 從起點到終點的高度差固定為 46 m，落地後物件留在目標上
     expect(await page.evaluate(() => { const { objA, obj } = window.__fpv.view; objA.f(0); return obj.position.y; })).toBeCloseTo(46.85, 1);
     await expect.poll(() => page.evaluate(() => window.__fpv.view.obj.position.y)).toBeLessThan(1);
-    await expect.poll(async () => { const d = await debug(page); return d.simInc === 'impactInc' && d.simDone; }, { timeout: 120000 }).toBe(true);
+    await expect.poll(async () => { const d = await debug(page); return d.simInc === 'impactInc' && d.simDone; }, { timeout: wait(120000) }).toBe(true);
     expect(await page.evaluate(() => 4608 - window.__fpv.sim.counts()[0])).toBeGreaterThan(0);
   });
 
@@ -113,12 +114,12 @@ test.describe('桌機 1440x900', () => {
     await page.click('#spd'); await expect(page.locator('#spd')).toHaveText('5 倍速');
     await expect.poll(() => page.evaluate(() => window.__fpv.view.rain.visible)).toBe(true);
     expect(await page.evaluate(() => window.__fpv.view.rain.material.uniforms.wind.value.length())).toBeGreaterThan(.5);
-    await expect.poll(() => page.evaluate(() => window.__fpv.sim.flip.filter(v => v > .5).length), { timeout: 200000 }).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => window.__fpv.sim.flip.filter(v => v > .5).length), { timeout: wait(200000) }).toBeGreaterThan(0);
     expect((await debug(page)).shadowsEnabled).toBe(true);
   });
 
   test('預設晴朗午後，連續切換 20 次事故不洩漏環境貼圖', async ({ page }) => {
-    test.setTimeout(600000); await page.setViewportSize({ width: 960, height: 600 }); // 縮小畫面，讓沒有 GPU 的環境也能在時限內跑完
+    test.setTimeout(wait(600000)); await page.setViewportSize({ width: 960, height: 600 }); // 縮小畫面，讓沒有 GPU 的環境也能在時限內跑完
     await page.addInitScript(() => { window.__lost = 0; addEventListener('webglcontextlost', () => window.__lost++, true); }); // 這個事件不會冒泡，用擷取階段監聽
     await open(page, 'low');
     expect(await debug(page)).toMatchObject({ atmosphereMode: 'clearAfternoon', waterShaderActive: true, skyShaderActive: true, activeEnvTargets: 1, pmremRebuilds: 1, pmremDisposals: 0 });
@@ -138,6 +139,16 @@ test.describe('桌機 1440x900', () => {
     expect(await page.evaluate(() => window.__lost)).toBe(0); expect(problems).toEqual([]);
   });
 
+  test('設備資產共用快取，切換畫質不重複建立，著色器沒有錯誤', async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 600 }); await open(page, 'low'); const stats = async () => (await debug(page)).equipmentStats, first = await stats();
+    expect(first).toMatchObject({ textures: 9, materials: 13, islands: 4, detail: false, disposed: false, siteDisposed: false, texturesDisposed: 0, materialsDisposed: 0, geometriesDisposed: 0, instances: { panels: 4608, loosePanels: 4608, pontoons: 4608, inverters: 16, acbs: 4, ropes: 160, buoys: 160, anchors: 160 } });
+    for (const t of ['high', 'low']) {
+      await page.locator(`#qual [data-q="${t}"]`).evaluate(e => e.click()); const n = await page.evaluate(() => window.__fpv.view.fc); await expect.poll(() => page.evaluate(() => window.__fpv.view.fc)).toBeGreaterThan(n + 1);
+      expect(await stats()).toEqual({ ...first, detail: t === 'high' });
+    }
+    expect(await debug(page)).toMatchObject({ shadowsEnabled: true, fireLightPresent: true, waterShaderActive: true, skyShaderActive: true });
+  });
+
   test('離線重載仍可完整運行', async ({ page, context }) => {
     await open(page, 'low');
     await expect(page.locator('#offline-badge')).toBeVisible();
@@ -149,7 +160,7 @@ test.describe('桌機 1440x900', () => {
     expect(await page.evaluate(async () => [typeof (await import(new URL('report.js', location.href).href)).pages, (await fetch('curve.js')).ok])).toEqual(['function', true]);
     expect(await page.evaluate(() => Promise.all(['./', 'advice.js', 'claims.js', 'export.js', 'i18n.js', 'report.js'].map(async f => (await fetch(f)).status)))).toEqual([200, 200, 200, 200, 200, 200]);
     // 斷網時雙語、試算與匯出內容一樣可用
-    await expect.poll(async () => (await debug(page)).simDone, { timeout: 120000 }).toBe(true);
+    await expect.poll(async () => (await debug(page)).simDone, { timeout: wait(120000) }).toBe(true);
     await expect(page.locator('#dl li')).toHaveCount(4); await page.click('#lang [data-l="en"]'); await expect(page.locator('#dnote')).toHaveText(NOTE.en);
     expect(await page.evaluate(() => window.__fpv.exported('brief'))).toContain(DISCLAIMER.en);
   });
@@ -163,7 +174,7 @@ test.describe('桌機 1440x900', () => {
       view.frame = function (...a) { if (window.__fpvDebug.simPlaying) window.__slow.frames++; const t = performance.now(); while (performance.now() - t < 400); return frame.apply(this, a); };
       sim.step = function () { const t = performance.now(); step.call(this); window.__slow.ms += performance.now() - t; };
     });
-    await page.click('#skip'); await expect.poll(async () => (await debug(page)).simPlaying, { timeout: 200000 }).toBe(false);
+    await page.click('#skip'); await expect.poll(async () => (await debug(page)).simPlaying, { timeout: wait(200000) }).toBe(false);
     const { frames, ms } = await page.evaluate(() => window.__slow); expect((await debug(page)).simDone).toBe(true);
     expect(frames).toBeLessThanOrEqual(Math.ceil(ms / 200) + 12); // 固定 45 毫秒時需要 ms / 45 幀；多出的 12 幀留給按下按鈕之前
   });
@@ -310,7 +321,7 @@ for (const [width, height] of [[390, 844], [375, 667]]) test.describe(`iPhone ${
 
     // 繼續後從原進度往下算；算完後開關抽屜，結果與鏡頭不變
     await page.tap('#pause'); await expect.poll(async () => (await debug(page)).steps).toBeGreaterThan(before.steps);
-    await page.tap('#skip'); await expect.poll(async () => (await debug(page)).simPlaying, { timeout: 200000 }).toBe(false);
+    await page.tap('#skip'); await expect.poll(async () => (await debug(page)).simPlaying, { timeout: wait(200000) }).toBe(false);
     await at(page, 'half'); const done = await debug(page), sum = await page.locator('#sum').textContent();
     for (const s of ['full', 'peek', 'half']) { await page.tap('#grab'); await at(page, s); }
     expect(await debug(page)).toMatchObject({ simInc: 'typhoonInc', simDone: true, steps: done.steps, camPos: before.camPos });

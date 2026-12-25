@@ -24,6 +24,8 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 | `view.js` | Three.js 場景與三段畫質 |
 | `water.js` | V3：水面著色器，以及 CPU 與 GPU 共用的波浪參數 |
 | `atmosphere.js` | V3：天空、天候設定與動態環境反射貼圖 |
+| `equipment.js` | V3：設備的幾何、材質、配置與釋放，依案場設定建立 |
+| `textures.js` | V3：設備的程序化貼圖與共用快取 |
 | `report.js` | A4 報告與 PDF |
 | `claims.js` | V2：四維損失分類、PD 自負額、BI 等待期，純計算 |
 | `advice.js` | V2：11 種事故的中英文損防、減損與蒐證建議 |
@@ -80,9 +82,10 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 - 規格寫在 `view.js` 的 `QUALITY`，由 `setQuality(tier)` 即時套用。切換時丟棄舊的陰影貼圖，下一幀以新尺寸重建，不影響模擬與鏡頭。
 - 非關鍵粒子只指火焰與煙霧的粒子。斜雨不減量，火光 PointLight 的亮度與位置也不受粒子比率影響。
 - V3 起另外依檔位調整水面細波層數（7、5、4）、雲層雜訊層數（5、4、3）與水面雲影（省電檔不畫）。水面網格與大波浪在各檔位完全相同。
+- V3 Round 2 起，省電檔不讀取設備的凹凸貼圖（`detail: false`）。設備的形狀、數量、顏色、粗糙度與陰影在各檔位完全相同。
 - 陰影的 `bias` 與 `normalBias` 隨解析度調整，避免低解析度出現條紋。`bias` 另外隨太陽仰角放大。
 - 使用者的選擇存在 localStorage 的 `fpv-quality`，值為 `high`、`balanced` 或 `low`。
-- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`lang`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。V3 新增 `atmosphereMode`、`pmremRebuilds`、`pmremDisposals`、`activeEnvTargets`、`waterShaderActive`、`skyShaderActive`，後兩項只有在著色器連結成功且實際畫過之後才為 `true`。
+- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`lang`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。V3 新增 `atmosphereMode`、`pmremRebuilds`、`pmremDisposals`、`activeEnvTargets`、`waterShaderActive`、`skyShaderActive`，後兩項只有在著色器連結成功且實際畫過之後才為 `true`。Round 2 新增 `equipmentStats`，內容見「資產架構與 v4.0 相容」。
 
 ## 手機底部抽屜
 
@@ -164,8 +167,8 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 
 | 輪次 | 範圍 | 狀態 |
 |---|---|---|
-| Round 1 | 環境與光影：水面、天空、天候、環境反射 | 已實作，完整回歸通過，待 Gary Chen 審查，尚未合併 |
-| Round 2 | 設備建模與細節：太陽能板、浮筒、Inverter 等外觀 | 未開始 |
+| Round 1 | 環境與光影：水面、天空、天候、環境反射 | 已合併（PR #3） |
+| Round 2 | 設備建模與細節：太陽能板、浮筒、Inverter 等外觀 | 已完成並開立 PR，尚未合併 |
 | Round 3 | 後製特效與音效，例如泛光。音效預設靜音，由使用者自行開啟 | 未開始 |
 
 每一輪都受紅線、三大避坑守則與五個凍結檔案約束，不提前做下一輪的內容。
@@ -189,16 +192,64 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 - Three.js 0.170 使用 `scene.environment` 時會忽略材質的 `envMapIntensity`。太陽能板需要獨立的反射強度，所以透過 `receive()` 直接掛 `envMap`，重建時一併更新。
 - `Water`、`Atmosphere` 與 `View` 都有 `dispose()`。
 
+### Round 2：設備外觀 `equipment.js` 與 `textures.js`
+
+貼圖全部以 Canvas 繪製，沒有任何圖檔。每組有兩張：`map` 是顏色，`surface` 把高度、粗糙度與金屬度放在 R、G、B 三個色版，同一張供三個材質欄位使用。
+
+| 設備 | 外觀內容 |
+|---|---|
+| 太陽能模組 | 半切單晶電池片與切角、細柵線、銀色主柵與匯流帶、倒角鋁框與側邊溝槽、背板、三個分離式接線盒、電纜與銘牌 |
+| 浮筒 | 吹塑淺肋、鍍鋅支架、乾濕兩種粗糙度 |
+| 走道 | 防滑菱形紋、倒角、單元接縫、連接耳與六角插銷 |
+| Inverter | 內凹檢修門、螢幕、直流隔離開關、散熱鰭片、風扇罩、電纜固定頭、底架與遮陽板 |
+| 交流匯流箱 | 雙門與門框、把手、指示燈、百葉、出線電纜、吊環與基座 |
+| PV Station | 變壓器散熱片組、儲油櫃、氣體繼電器、高低壓套管、控制箱、防油堤；四面高壓盤；兩座預鑄機房 |
+| 橋架與繫泊 | 直流與交流橋架、跨接橋、夾具、十字繫纜柱、卸扣、錨定塊與鏈環、錨定浮標、附束帶的電纜浮筒 |
+
+- 警示牌與銘牌只寫設備種類。規格可以由使用者修改，所以不寫在貼圖上，也不出現任何廠牌。
+- 乾濕變化：`sync()` 把浮台所在位置的水面高度寫入 `tBlk` 第 0 列的第四個分量，數值來自 `water.js` 的同一個波浪函式。水線附近與暴雨中的塑膠會變深、變光滑。
+- 錨定浮標每幀以 `wave()` 更新高度，繫纜斷裂時與纜繩同色，容易看出斷纜位置。
+- 走道的前 4,608 個實例與模組編號相同。先前主走道與外圍走道穿插在中間，火災燒毀標示會落在錯的走道上，已一併修正。
+- 維持 Draw Call 精簡：橋架、五金、Inverter 與匯流箱共用一個材質，繫纜橫梁與橋架夾具共用一個網格。支架與連接耳去掉看不到的面。
+
+### 資產架構與 v4.0 相容
+
+設備分三層，換案場時只重建最外層：
+
+| 層 | 內容 | 生命週期 |
+|---|---|---|
+| `LAYOUT` | 每種設備一個函式，由案場設定算出位置清單，純計算 | 無狀態 |
+| `EquipmentAssets` | 貼圖、材質與幾何，同名只建立一次 | 跨案場共用，`dispose()` 後不可再用 |
+| `Equipment` | 一座案場的全部網格 | 隨案場建立與 `dispose()` |
+
+- 案場設定的欄位為 `islands`、`blocks`、`pins`、`lines`、`inverters`、`acbs`、`trunks`、`station`、`grid`、`perBlock`。預設 `DEFAULT_SITE` 直接引用 `plant.js`。自訂案場沒有提供的設備視為沒有。
+- 所有實例化網格的容量都等於位置清單的長度，不可寫死數量。脫落模組的上限等於模組總數，電纜浮筒依最長的電纜計算。
+- `View.equip(site)` 可重複呼叫，會先釋放前一座案場。必須先 `dispose()` 舊的再建立新的，因為兩者共用幾何。
+- 限制：`sim.js` 永久凍結，只認得 `plant.js` 的案場。v4.0 要模擬其他案場前，必須先決定模擬引擎的作法。目前自訂設定只用於設備外觀層。
+- `equipmentStats` 回報 `textures`、`materials`、`geometries` 目前數量，`texturesDisposed`、`materialsDisposed`、`geometriesDisposed` 已釋放數量，以及 `detail`、`disposed`、`islands`、`meshes`、`instances`、`siteDisposed`。
+
+### Round 2 凍結檔案核對
+
+`sim.js`、`claims.js`、`advice.js`、`report.js`、`export.js` 與分支起點 `732d38a` 相比沒有任何差異。SHA-256 如下：
+
+| 檔案 | SHA-256 |
+|---|---|
+| `sim.js` | `842f74b86997fb42def4ff8e82641f300927bef50eea2a0eac09f73869188528` |
+| `claims.js` | `fe251bd9f128d1830be1eb445d054dfa8f745b30d2874717273bd6485ef615ce` |
+| `advice.js` | `bd26edd7ddfa177a192b43afb491ec8f8f5b8c6fa721ca743d382dc653748172` |
+| `report.js` | `333e35636c6c37d21129a27304e7a077cd7d3eede6d63d3168b22a3d277aa275` |
+| `export.js` | `1be1b997f7f1cd436221a21b107f3762d50e6a710da01aa032598eafd3b582a6` |
+
 ## 離線展示
 
 頁面載入時沒有任何外部網路請求。唯一的外部網址是「模型依據」裡的參考案例，使用者點擊才會開啟。
 
-`sw.js` 目前的快取版本為 `fpv-offline-v3`，預先快取以下檔案：
+`sw.js` 目前的快取版本為 `fpv-offline-v4`，預先快取以下檔案：
 
 - `./`、`index.html`、`thumb.jpg`
 - `app.js`、`assets.js`、`curve.js`、`fields.js`、`plant.js`、`report.js`、`sim.js`、`view.js`
 - V2 新增：`advice.js`、`claims.js`、`export.js`、`i18n.js`
-- V3 新增：`water.js`、`atmosphere.js`
+- V3 新增：`water.js`、`atmosphere.js`、`equipment.js`、`textures.js`
 - `vendor/three/three.module.min.js`
 - `vendor/three/addons/controls/OrbitControls.js`
 
@@ -223,6 +274,12 @@ npm run test:e2e
 - `npm run test:e2e`：Playwright，以 Chromium 與 SwiftShader 執行，內建本地靜態伺服器。涵蓋桌機 1440x900、iPhone 390x844 與 375x667、三段畫質、抽屜手勢與離線重載。V2 另外涵蓋語系切換、試算即時重算、複製與匯出、中英文報告，以及手機版面。
 - V3 新增：單元測試檢查水面與浮台波浪一致、11 種天候齊全、環境貼圖的快取與釋放。瀏覽器測試連續切換 20 次事故，確認沒有 `webglcontextlost`、沒有錯誤，且舊的環境貼圖都已釋放。
 - 2026-12-25 Round 1 完整回歸：Vitest 157 項全數通過；Playwright 20 項全數通過，0 失敗，0 略過，耗時 27.6 分鐘。其中「預設晴朗午後，連續切換 20 次事故不洩漏環境貼圖」通過，耗時 3.1 分鐘。五個凍結檔案 SHA-256 與基準一致。
+- Round 2 新增：單元測試檢查預設與自訂案場的配置、網格容量、貼圖快取、重建 10 次不洩漏、`dispose()`、幾何資料與著色器插入點。瀏覽器測試新增一項，切換畫質後核對 `equipmentStats` 不變。原有測試沒有刪除，斷言沒有放寬。
+- 2026-12-25 Round 2 完整回歸第一次執行：Vitest 171 項全數通過；Playwright 21 項中 20 項通過，1 項失敗，耗時 43.4 分鐘。失敗的是「預設晴朗午後，連續切換 20 次事故不洩漏環境貼圖」，在 `expect(modes.size).toBe(INCIDENTS.length)` 得到 12，預期 11。這不是逾時。
+- 根因：頁面迴圈以 `requestAnimationFrame` 的時間戳減去啟動時的 `performance.now()` 計算每幀間隔。第一幀的時間戳可能早於啟動時間，間隔為負值，`atmosphere.js` 的 `age` 因此在開頭幾幀是負值（實測約 -0.01 到 -0.08 秒）。`set()` 原本以 `hold > this.age` 判斷是否延後切換，沒有指定停留時間時 `hold` 為 0，0 大於負的 `age`，第一次事故的天候就被排入 `next`，畫面暫時停在 `clearAfternoon`。SwiftShader 每幀很慢，負值可能持續數秒，測試在這段期間讀到 `clearAfternoon`，天候集合就多出一種。單獨重跑同一項測試時通過，屬於與時序有關的偶發失敗。這個問題在 Round 1 就存在，不是 Round 2 設備改動造成的。
+- 修正：`set()` 只在 `hold > 0` 且 `hold > this.age` 時延後切換，沒有停留時間的切換一律立即生效。風暴結束後 `afterStorm` 的 3.5 秒停留不受影響。沒有修改任何測試斷言，20 次切換與洩漏檢查全部保留。新增 1 項單元測試，確認 `age` 為負值時沒有停留時間的切換立即生效，且有停留時間的切換仍會延後。
+- 修正後：Vitest 172 項全數通過。第 6 項瀏覽器測試單獨重跑通過，耗時 4.6 分鐘。修正後的完整 Playwright 回歸結果以 PR 說明為準。
+- 逾時設定：環境變數 `CI` 存在時，`playwright.config.mjs` 與 `e2e.spec.mjs` 的 `wait()` 把最長等待時間乘以 2，本機維持原值。條件成立就立即往下，所以正常情況不會變慢。`ci.yml` 的工作上限由 45 分鐘改為 90 分鐘，因為 Round 1 的瀏覽器測試本機就需要 27.6 分鐘。
 - SwiftShader 以 CPU 算圖，瀏覽器測試需要數分鐘。它不能代表真實手機的 GPU 效能，上線前仍應以實機確認流暢度與安全區。
 - GitHub Actions 的 `.github/workflows/ci.yml` 會在 push 與 pull request 時執行兩組測試。
 
@@ -266,7 +323,8 @@ npm run test:e2e
 | 項目 | 內容 |
 |---|---|
 | 正式版本 | V2：理賠專業化、雙語與匯出，已上線 |
-| 開發中 | V3 Round 1：環境與光影，分支 `feat/v3-r1-env-lighting`，尚未合併 |
+| 開發中 | V3 Round 2：設備外觀，分支 `feat/v3-r2-equipment-realism`，尚未合併 |
+| V3 Round 1 | 環境與光影，PR #3 合併 commit `732d38a` |
 | V2 分支 | `feature/v2-claims-bilingual-export`（PR #2，分支 commit `4f7d811`） |
 | PR #2 合併 commit | `b389f29620e11242dfd5e8f4991cdf0d5ce2391f` |
 | PR #2 CI | 保護網測試 run `51318888175`（pull_request）通過 |

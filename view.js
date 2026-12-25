@@ -1,8 +1,9 @@
 // 3D 場景：依 plant.js 的幾何建模，依 sim.js 的狀態更新畫面
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { MOD, PX, PZ, UGX, UGZ, PER, BX, BZ, BLOCKS, MODS, HW, HD, ISL, POND, GY, PAD, MANHOLE, DOCK, blocks, lines, inverters, acbs, station, trunks, modLocal, pondOut, rng, modName, unitName } from './plant.js';
+import { ISL, POND, GY, PAD, MANHOLE, DOCK, blocks, lines, inverters, acbs, station, trunks, modLocal, pondOut, rng, modName } from './plant.js';
 import { Atmosphere, moodFor } from './atmosphere.js';
+import { DEFAULT_SITE, Equipment, box, buoyHeight, cyl, floatsOn, loft, merge, sharedAssets, siteOf } from './equipment.js';
 import { Water, evaluateWaveHeight } from './water.js';
 
 const V3 = THREE.Vector3, C = c => new THREE.Color(c), R = rng(77), UP = new V3(0, 1, 0);
@@ -10,97 +11,35 @@ const U = { t: { value: 0 }, storm: { value: 0 }, xray: { value: 0 }, amp: { val
 // 浮台浮力與水面著色器共用 water.js 的 WAVE_LAYERS
 export const wave = evaluateWaveHeight;
 
-// 畫質三段：只調整解析度、陰影貼圖尺寸、火焰煙霧的粒子數，以及水面細波（chop）、雲層細節（clouds）與水面雲影（refl）。
-// 波浪、彈簧連動、火光 PointLight、46 m 墜落、颱風斜雨與真實陰影在任何檔位都不可關閉
+// 畫質三段：只調整解析度、陰影貼圖尺寸、火焰煙霧的粒子數、水面細波（chop）、雲層細節（clouds）、水面雲影（refl），
+// 以及設備表面的細微凹凸（detail）。設備的形狀、數量與顏色在各檔位相同。波浪、彈簧連動、火光 PointLight、46 m 墜落、颱風斜雨與真實陰影在任何檔位都不可關閉
 // bias 與 normalBias 隨貼圖解析度放大，避免低解析度陰影出現條紋
 export const QUALITY = {
-  high: { dpr: 2, shadow: 2048, particles: 1, bias: -.0006, normalBias: .05, chop: 7, clouds: 5, refl: true },
-  balanced: { dpr: 1.5, shadow: 1024, particles: .75, bias: -.0008, normalBias: .12, chop: 5, clouds: 4, refl: true },
-  low: { dpr: 1, shadow: 512, particles: .4, bias: -.0012, normalBias: .25, chop: 4, clouds: 3, refl: false },
+  high: { dpr: 2, shadow: 2048, particles: 1, bias: -.0006, normalBias: .05, chop: 7, clouds: 5, refl: true, detail: true },
+  balanced: { dpr: 1.5, shadow: 1024, particles: .75, bias: -.0008, normalBias: .12, chop: 5, clouds: 4, refl: true, detail: true },
+  low: { dpr: 1, shadow: 512, particles: .4, bias: -.0012, normalBias: .25, chop: 4, clouds: 3, refl: false, detail: false },
 };
 const BIAS_ELEV = Math.tan(41.8 * Math.PI / 180); // 上面的 bias 以太陽仰角 41.8 度校準，仰角越低要等比放大
 
-// ---- 幾何小工具 ----
-function loft(rings) { // rings: [寬, 深, y, 切角]
-  const P = [], N = 8, pt = ([w, d, y, c], i) => { const a = w / 2, b = d / 2; return [[a - c, b], [a, b - c], [a, -b + c], [a - c, -b], [-a + c, -b], [-a, -b + c], [-a, b - c], [-a + c, b]][i].concat(y); };
-  const v = p => P.push(p[0], p[2], p[1]);
-  for (let r = 0; r + 1 < rings.length; r++) for (let i = 0; i < N; i++) { const a = pt(rings[r], i), b = pt(rings[r], (i + 1) % N), c = pt(rings[r + 1], i), d = pt(rings[r + 1], (i + 1) % N); v(a); v(b); v(c); v(b); v(d); v(c); }
-  const top = rings[rings.length - 1]; for (let i = 1; i < N - 1; i++) { v(pt(top, 0)); v(pt(top, i)); v(pt(top, i + 1)); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); return g;
-}
-const box = (w, h, d, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-const cyl = (r, h, x = 0, y = 0, z = 0, n = 10, r2 = r) => new THREE.CylinderGeometry(r2, r, h, n).translate(x, y, z);
-function merge(list) { // [幾何, 顏色]
-  const P = [], N = [], K = []; for (const [g0, c] of list) { const g = g0.index ? g0.toNonIndexed() : g0, k = C(c); P.push(...g.attributes.position.array); N.push(...g.attributes.normal.array); for (let i = 0; i < g.attributes.position.count; i++) K.push(k.r, k.g, k.b); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(K, 3)); return g;
-}
+// ---- 地面與標示用的貼圖 ----
 function canvas(w, h, f) { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d'), w, h); return c; }
 function tex(c, rep, srgb = true) { const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); } t.anisotropy = 8; return t; }
 const speck = (base, cols, n, s) => canvas(256, 256, (g, w, h) => { g.fillStyle = base; g.fillRect(0, 0, w, h); for (let i = 0; i < n; i++) { g.fillStyle = cols[R() * cols.length | 0]; g.globalAlpha = .25 + R() * .5; const r = s * (.4 + R()), x = R() * w, y = R() * h; for (const ox of [0, -w, w]) for (const oy of [0, -h, h]) { g.beginPath(); g.ellipse(x + ox, y + oy, r, r * (.6 + R() * .4), 0, 0, 7); g.fill(); } } });
 
-function moduleAtlas() {
-  return canvas(2048, 2048, (g, W) => {
-    g.fillStyle = '#c9ced1'; g.fillRect(0, 0, W, W);
-    g.fillStyle = '#101b2b'; g.fillRect(14, 14, W - 28, 996);
-    const cw = (W - 60) / 24, ch = 964 / 6;
-    for (let i = 0; i < 24; i++) for (let j = 0; j < 6; j++) { const x = 24 + i * cw + (i > 11 ? 12 : 0), y = 30 + j * ch, v = R() * 8; g.fillStyle = `rgb(${12 + v},${24 + v},${46 + v * 1.4})`; g.fillRect(x + 2, y + 2, cw - 4, ch - 4); g.strokeStyle = 'rgba(168,184,198,.42)'; g.lineWidth = 1.6; for (let b = 1; b < 9; b++) { g.beginPath(); g.moveTo(x + 2, y + b * ch / 9); g.lineTo(x + cw - 2, y + b * ch / 9); g.stroke(); } }
-    g.fillStyle = 'rgba(190,200,208,.75)'; g.fillRect(24 + 12 * cw + 1, 24, 8, 976);
-    // 背板
-    g.fillStyle = '#e9ebe8'; g.fillRect(0, 1024, 1024, 512); g.strokeStyle = '#b9bfc0'; g.lineWidth = 16; g.strokeRect(8, 1032, 1008, 496); g.fillStyle = '#23282b'; for (const x of [260, 500, 740]) g.fillRect(x, 1250, 44, 60); g.strokeStyle = '#23282b'; g.lineWidth = 7; g.beginPath(); g.moveTo(280, 1300); g.bezierCurveTo(330, 1460, 470, 1440, 520, 1300); g.moveTo(520, 1300); g.bezierCurveTo(570, 1460, 700, 1440, 760, 1300); g.stroke();
-  });
-}
-const crackTex = () => canvas(512, 256, (g, w, h) => {
-  g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.strokeStyle = '#fff'; const cx = 200, cy = 130;
-  for (let i = 0; i < 46; i++) { let a = i / 46 * 6.283 + R() * .1, x = cx, y = cy; g.lineWidth = .7 + R() * 1.6; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 14; k++) { a += (R() - .5) * .42; x += Math.cos(a) * 26; y += Math.sin(a) * 18; g.lineTo(x, y); } g.stroke(); }
-  for (let r = 12; r < 330; r *= 1.35) { g.lineWidth = .8; g.beginPath(); for (let k = 0; k <= 40; k++) { const a = k / 40 * 6.283, q = r * (.86 + R() * .26); g[k ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * q, cy + Math.sin(a) * q * .75); } g.stroke(); }
-  const gr = g.createRadialGradient(cx, cy, 2, cx, cy, 60); gr.addColorStop(0, 'rgba(255,255,255,.85)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
-});
-
-// ---- 隨浮台剛體移動的實例化材質 ----
-const VS_HEAD = `attribute vec3 iPos; attribute vec3 iScl; attribute float iBlk; attribute vec4 iSt; uniform sampler2D tBlk; varying vec4 vSt; varying vec3 vLoc;
-vec3 qrot(vec4 q, vec3 v){ return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
-`;
-const VS_N = `vec4 bq=texelFetch(tBlk,ivec2(int(iBlk+.5),1),0); vec3 bp=texelFetch(tBlk,ivec2(int(iBlk+.5),0),0).xyz; vSt=iSt; vLoc=position;
-float ct=cos(iSt.z), st_=sin(iSt.z); mat3 tl=mat3(1.,0.,0., 0.,ct,st_, 0.,-st_,ct);
-vec3 objectNormal=qrot(bq,tl*(normal/iScl)); objectNormal=normalize(objectNormal);`;
-const VS_P = `vec3 transformed = iSt.x>8.5 ? vec3(0.,-900.,0.) : qrot(bq, tl*(position*iScl)+iPos-vec3(0.,iSt.y,0.))+bp;`;
-const FS_TINT = `
- float cd=floor(vSt.x+.5), fl=floor(vSt.w+.5);
- if(cd==1.) { FRAC }
- if(cd==3.) { float n=fract(sin(dot(floor(vLoc.xz*9.),vec2(12.9,78.2)))*43758.5); diffuseColor.rgb=mix(vec3(.018,.016,.015),vec3(.10,.085,.075),n*.7); }
- if(cd==4.) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.30,.16,.42),.35);
- if(cd==7.) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.14,.12),.55);
- if(uMark>.5){ if(fl==1.) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.86,.03,.02),.74); else if(fl==2.) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.,.34,.0),.72); else if(fl==3.) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.20,.28,.35),.55); }`;
-function patch(m, frac = 'diffuseColor.rgb*=.8;') {
-  m.onBeforeCompile = s => {
-    s.uniforms.tBlk = U.blk; s.uniforms.uMark = U.mark; s.uniforms.tCrack = U.crack;
-    s.vertexShader = VS_HEAD + s.vertexShader.replace('#include <beginnormal_vertex>', VS_N).replace('#include <begin_vertex>', VS_P);
-    s.fragmentShader = 'varying vec4 vSt; varying vec3 vLoc; uniform float uMark; uniform sampler2D tCrack;\n' + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + FS_TINT.replace('FRAC', frac));
-  }; m.customProgramCacheKey = () => 'blk' + frac; return m;
-}
-function depthMat() { const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); m.onBeforeCompile = s => { s.uniforms.tBlk = U.blk; s.vertexShader = VS_HEAD + s.vertexShader.replace('#include <begin_vertex>', `vec4 bq=texelFetch(tBlk,ivec2(int(iBlk+.5),1),0); vec3 bp=texelFetch(tBlk,ivec2(int(iBlk+.5),0),0).xyz; vSt=iSt; vLoc=position; float ct=cos(iSt.z), st_=sin(iSt.z); mat3 tl=mat3(1.,0.,0., 0.,ct,st_, 0.,-st_,ct);` + VS_P); }; return m; }
-function inst(geo, mat, items, shadow) { // items: [塊, x,y,z, sx,sy,sz]
-  const n = items.length, g = new THREE.InstancedBufferGeometry(); g.index = geo.index; for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
-  const p = new Float32Array(n * 3), s = new Float32Array(n * 3), b = new Float32Array(n), t = new Float32Array(n * 4);
-  items.forEach((q, i) => { b[i] = q[0]; p.set(q.slice(1, 4), i * 3); s.set(q.length > 4 ? q.slice(4, 7) : [1, 1, 1], i * 3); });
-  g.setAttribute('iPos', new THREE.InstancedBufferAttribute(p, 3)); g.setAttribute('iScl', new THREE.InstancedBufferAttribute(s, 3)); g.setAttribute('iBlk', new THREE.InstancedBufferAttribute(b, 1)); const st = new THREE.InstancedBufferAttribute(t, 4); st.setUsage(THREE.DynamicDrawUsage); g.setAttribute('iSt', st); g.instanceCount = n;
-  const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.receiveShadow = true; if (shadow) { m.castShadow = true; m.customDepthMaterial = depthMat(); } m.st = st; return m;
-}
-
 export class View {
-  constructor(canvasEl, quality) {
+  // site 為設備的配置來源，預設就是 plant.js 的案場。模擬引擎目前只支援預設案場
+  constructor(canvasEl, quality, site = DEFAULT_SITE) {
     const r = this.r = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: true, powerPreference: 'high-performance' });
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = .92; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false;
     this.scene = new THREE.Scene(); this.scene.fog = new THREE.Fog(0xc4d6df, 320, 1700); this.cam = new THREE.PerspectiveCamera(38, 1, 1, 4000);
     this.ctl = new OrbitControls(this.cam, canvasEl); Object.assign(this.ctl, { enableDamping: true, dampingFactor: .09, minDistance: 9, maxDistance: 620, maxPolarAngle: 1.52, zoomSpeed: 1.1, screenSpacePanning: false }); this.ctl.addEventListener('start', () => { this.fly = null; this.moved = 1; });
-    this.blkData = new Float32Array(BLOCKS * 8); this.blkTex = new THREE.DataTexture(this.blkData, BLOCKS, 2, THREE.RGBAFormat, THREE.FloatType); this.blkTex.needsUpdate = true; U.blk.value = this.blkTex; U.crack.value = tex(crackTex(), 0, false); U.crack.value.wrapS = U.crack.value.wrapT = THREE.RepeatWrapping;
-    this.stormT = 0; this.picks = []; this.labels = []; this.Q = new THREE.Quaternion(); this.tmp = new V3();
-    this.atmo = new Atmosphere(r, this.scene, U); this.light(); this.ground(); this.sea = new Water(r, this.scene, U, this.atmo.uniforms); this.arrays(); this.moor(); this.cable(); this.shore(); this.fx(); this.setQuality(quality); this.view('all', 1); this.lit(true);
+    this.assets = sharedAssets(U); U.crack.value = this.assets.crack(); this.stormT = 0; this.picks = []; this.labels = []; this.Q = new THREE.Quaternion(); this.tmp = new V3();
+    this.atmo = new Atmosphere(r, this.scene, U); this.light(); this.ground(); this.sea = new Water(r, this.scene, U, this.atmo.uniforms); this.equip(site); this.landing(); this.shore(); this.fx(); this.setQuality(quality); this.view('all', 1); this.lit(true);
     canvasEl.addEventListener('webglcontextrestored', () => { this.atmo.invalidate(); r.shadowMap.needsUpdate = true; });
   }
   // 即時切換畫質：不碰模擬狀態與鏡頭
   setQuality(tier) {
-    const k = QUALITY[tier] ? tier : 'high', q = QUALITY[k], s = this.sun.shadow; this.quality = k; this.particleScale = q.particles; this.r.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, q.dpr)); this.pointScale(); this.atmo?.setQuality(q.clouds); this.sea?.setQuality(q.chop, q.refl);
+    const k = QUALITY[tier] ? tier : 'high', q = QUALITY[k], s = this.sun.shadow; this.quality = k; this.particleScale = q.particles; this.r.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, q.dpr)); this.pointScale(); this.atmo?.setQuality(q.clouds); this.sea?.setQuality(q.chop, q.refl); this.assets?.setDetail(q.detail);
     s.mapSize.set(q.shadow, q.shadow); s.bias = q.bias; s.normalBias = q.normalBias; if (s.map) { s.map.dispose(); s.map = null; } this.r.shadowMap.enabled = true; this.r.shadowMap.needsUpdate = true; this.dirty(); // 丟棄舊貼圖，下一幀以新尺寸重建
   }
   add(g, m, s = 1) { const o = new THREE.Mesh(g, m); if (s) o.castShadow = o.receiveShadow = true; this.scene.add(o); return o; }
@@ -133,57 +72,23 @@ export class View {
     // 遠山
     const hp = [], N = 90; for (let i = 0; i < N; i++) { const a = i / N * 6.2832, b = (i + 1) / N * 6.2832, H = q => 24 + 66 * Math.max(0, Math.sin(q * 2.1 + 1)) * (.6 + .4 * Math.sin(q * 9)) + 14 * Math.sin(q * 23) ** 2, p = (q, h) => [Math.cos(q) * 1250, h, Math.sin(q) * 1250]; hp.push(...p(a, -4), ...p(b, -4), ...p(a, H(a)), ...p(b, -4), ...p(b, H(b)), ...p(a, H(a))); } const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(hp, 3)); hg.computeVertexNormals(); this.scene.add(new THREE.Mesh(hg, new THREE.MeshBasicMaterial({ color: 0x7f97a0, side: THREE.DoubleSide })));
   }
-  arrays() {
-    const at = tex(moduleAtlas()); const mg = new THREE.BoxGeometry(MOD.w, MOD.t, MOD.d), uv = mg.attributes.uv, nr = mg.attributes.normal;
-    for (let i = 0; i < uv.count; i++) { const y = nr.getY(i), u = uv.getX(i), v = uv.getY(i); if (y > .5) uv.setXY(i, u, .5 + v * .5); else if (y < -.5) uv.setXY(i, u * .5, .25 + v * .25); else uv.setXY(i, .8 + u * .02, .1 + v * .02); }
-    mg.rotateX(MOD.tilt); this.modGeo = mg; this.modMat = new THREE.MeshStandardMaterial({ map: at, roughness: .14, metalness: .12 });
-    const mods = [], fl = [], wk = [], tr = [], br = [];
-    blocks.forEach((B, b) => {
-      for (let k = 0; k < 12; k++) { const [x, z] = modLocal(k); mods.push([b, x, .62, z - .12]); fl.push([b, x, 0, z - .12]); wk.push([b, x, 0, z + .74, 2.26, 1, .5]); }
-      if (B.bx === 1 || B.bx === 3) for (const o of [-.95, .95]) wk.push([b, 3 * PX + UGX / 2, 0, o, .98, 1.05, 1.78]);
-      if (B.bz === 0) for (let c = 0; c < 6; c++) wk.push([b, (c - 2.5) * PX, 0, -PZ - .62, 2.26, 1.05, 1.0]);
-      if (B.bz === BZ - 1) for (let c = 0; c < 6; c++) wk.push([b, (c - 2.5) * PX, 0, PZ + .7, 2.26, 1.05, .92]);
-      if (B.bx === 0) for (const o of [-.95, .95]) wk.push([b, -3 * PX - .58, 0, o, 1.06, 1.05, 1.78]); if (B.bx === BX - 1) for (const o of [-.95, .95]) wk.push([b, 3 * PX + .58, 0, o, 1.06, 1.05, 1.78]);
-      if (B.bz % 4 === 1) tr.push([b, B.bx & 1 ? .5 : 0, .40, PZ - .02, 6 * PX + (B.bx & 1 ? 1.1 : 0), .11, .24]);
-      if (B.bx === 1 || B.bx === 3) tr.push([b, 3 * PX + .82, .42, 0, .22, .11, 2 * PZ + .3]);
-    });
-    lines.forEach(l => { const ns = Math.abs(l.lz) > 1; br.push([l.b, l.lx, .28, l.lz, ns ? 4.2 : .16, .16, ns ? .16 : 2.6]); });
-    const plat = v => { for (const dx of [-.62, .62]) for (const dz of [-.62, .62]) wk.push([v.b, v.lx + dx, 0, v.lz + dz, 1.18, 1.1, 1.18]); };
-    inverters.forEach(plat); acbs.forEach(plat); this.nWalkBase = MODS;
-    const fg = merge([[loft([[2.0, .98, -.16, .14], [2.16, 1.1, .02, .16], [2.16, 1.1, .26, .16], [1.98, .94, .36, .16]]), '#e3e5e0'], [box(.09, .36, .10, -.72, .52, -.42), '#aeb6ba'], [box(.09, .36, .10, .72, .52, -.42), '#aeb6ba'], [box(.09, .15, .10, -.72, .42, .40), '#aeb6ba'], [box(.09, .15, .10, .72, .42, .40), '#aeb6ba'], [box(1.7, .05, .07, 0, .40, -.42), '#aeb6ba']]);
-    const wg = loft([[.92, .9, -.12, .05], [1, 1, 0, .05], [1, 1, .22, .05], [.93, .86, .29, .05]]);
-    const FM = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .62, envMapIntensity: .7 })), WM = patch(new THREE.MeshStandardMaterial({ color: 0xc3c8c5, roughness: .8, envMapIntensity: .7 })), TM = patch(new THREE.MeshStandardMaterial({ color: 0xd27a32, roughness: .7 }));
-    this.mMod = inst(mg, patch(this.modMat, 'vec3 ck=texture2D(tCrack,vec2(vLoc.x*.42+.4,vLoc.z*.85+.5)).rgb; diffuseColor.rgb=mix(diffuseColor.rgb*1.15+vec3(.03,.035,.04),vec3(.80,.86,.88),ck.r*.85);'), mods, 1); this.mFlt = inst(fg, FM, fl, 1); this.mWalk = inst(wg, WM, wk, 1); this.mTray = inst(new THREE.BoxGeometry(1, 1, 1), TM, tr); this.mBar = inst(new THREE.BoxGeometry(1, 1, 1), patch(new THREE.MeshStandardMaterial({ color: 0x9aa5a8, roughness: .45, metalness: .5 })), br);
-    const ig = merge([[box(.08, 1.5, .08, -.55, 1.0, .1), '#8b9498'], [box(.08, 1.5, .08, .55, 1.0, .1), '#8b9498'], [box(1.1, .78, .34, 0, 1.15, .02), '#eef0ee'], [box(1.0, .5, .1, 0, 1.18, -.2), '#59636a'], [box(.34, .16, .02, -.22, 1.3, .2), '#1c2b33'], [box(1.0, .16, .22, 0, .68, .0), '#3c464c'], [box(1.55, .05, 1.0, 0, 1.84, .02).rotateX(.05), '#cfd6d8']]);
-    const ag = merge([[box(1.05, 1.35, .55, 0, 1.0, 0), '#b9c2c4'], [box(.48, 1.2, .02, -.26, 1.0, .285), '#d6dcdd'], [box(.48, 1.2, .02, .26, 1.0, .285), '#d6dcdd'], [box(.16, .16, .03, .26, 1.3, .30), '#e8b21a'], [box(1.25, .06, .75, 0, 1.71, 0), '#8d979b']]);
-    const EM = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .1 })); this.mInv = inst(ig, EM, inverters.map(v => [v.b, v.lx, 0, v.lz]), 1); this.mAcb = inst(ag, EM, acbs.map(v => [v.b, v.lx, 0, v.lz]), 1);
-    this.scene.add(this.mMod, this.mFlt, this.mWalk, this.mTray, this.mBar, this.mInv, this.mAcb);
-    // 脫落模組
-    this.lMax = 1600; const lm = new THREE.MeshStandardMaterial({ map: at, roughness: .25 }); this.glass = [this.modMat, lm]; this.atmo.receive(...this.glass); this.mLoose = new THREE.InstancedMesh(mg, lm, this.lMax); this.mLoose.count = 0; this.mLoose.frustumCulled = false; this.mLoose.castShadow = true; this.scene.add(this.mLoose);
+  // 建立設備。外觀、配置與容量都在 equipment.js，這裡只接上每幀要更新的網格。再次呼叫會先釋放前一座案場
+  equip(site) {
+    const S = this.site = siteOf(site), n = S.blocks.length; this.equipment?.dispose(); this.blkTex?.dispose(); for (const c of this.cab || []) for (const k of ['a', 'b']) if (c[k]) { this.scene.remove(c[k]); c[k].geometry.dispose(); }
+    this.blkData = new Float32Array(n * 8); this.blkTex = new THREE.DataTexture(this.blkData, n, 2, THREE.RGBAFormat, THREE.FloatType); this.blkTex.needsUpdate = true; U.blk.value = this.blkTex; this.jit = null;
+    const E = this.equipment = new Equipment(this.scene, this.assets, S), M = E.meshes; this.mMod = M.panels; this.mLoose = M.loosePanels; this.mFlt = M.pontoons; this.mWalk = M.walkways; this.mInv = M.inverters; this.mAcb = M.acbs; this.mLine = M.ropes; this.mBuoy = M.buoys; this.mCF = M.cableFloats;
+    this.stMesh = E.station; this.picks = Object.entries(E.station).map(([k, o]) => { o.userData.sel = { kind: 'station', id: k, name: S.station[k].name }; return o; });
+    if (!this.glass) { this.glass = [this.mMod.material, this.mLoose.material]; this.atmo.receive(...this.glass); } this.cMat ||= new THREE.MeshStandardMaterial({ color: 0x15181a, roughness: .6 }); this.cab = S.trunks.map(() => ({ a: null, b: null, key: '' })); this.dirty();
   }
-  moor() {
-    this.mLine = new THREE.InstancedMesh(new THREE.CylinderGeometry(.045, .045, 1, 6).translate(0, .5, 0), new THREE.MeshStandardMaterial({ roughness: .8 }), lines.length); this.mLine.frustumCulled = false; lines.forEach((l, i) => this.mLine.setColorAt(i, C(0xc9b26a))); this.scene.add(this.mLine);
-    const g = merge([[loft([[1.5, 1.5, 0, .2], [1.4, 1.4, .75, .2], [1.1, 1.1, .9, .2]]), '#a9aaa2'], [new THREE.TorusGeometry(.16, .04, 6, 12).translate(0, 1.02, 0), '#5a6266']]), a = this.mAnc = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), lines.length), m = new THREE.Matrix4(); lines.forEach((l, i) => a.setMatrixAt(i, m.makeTranslation(l.ax, l.ay, l.az))); this.scene.add(a);
-  }
-  cable() {
-    this.cMat = new THREE.MeshStandardMaterial({ color: 0x15181a, roughness: .6 }); this.cab = trunks.map(() => ({ a: null, b: null, key: '' })); this.nCF = 34; this.mCF = new THREE.InstancedMesh(new THREE.CapsuleGeometry(.24, .5, 4, 10).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xee6a1f, roughness: .5 }), this.nCF * 4); this.mCF.frustumCulled = false; this.mCF.castShadow = true; for (let i = 0; i < this.nCF * 4; i++) this.mCF.setColorAt(i, C(0xffffff)); this.scene.add(this.mCF);
-    // 上岸護管、人孔、電纜溝
+  get equipmentStats() { return this.equipment.stats; }
+  landing() { // 上岸護管、人孔、電纜溝
     const con = new THREE.MeshStandardMaterial({ color: 0xb5b3aa, roughness: 1 }), blk = new THREE.MeshStandardMaterial({ color: 0x24282a, roughness: .6 }); trunks.forEach((t, i) => { const x = t.p[4][0]; const c = new THREE.CatmullRomCurve3([[x, .1, POND.hz - 1.2], [x, .75, POND.hz + .4], [x, GY + .12, POND.hz + 2.8], [x * .5, GY + .1, POND.hz + 8]].map(p => new V3(...p))); this.add(new THREE.TubeGeometry(c, 24, .13, 8), blk); });
     this.add(box(3, .5, 2.4, MANHOLE.x, GY + .15, MANHOLE.z), con); this.add(cyl(.45, .08, MANHOLE.x, GY + .44, MANHOLE.z, 20), new THREE.MeshStandardMaterial({ color: 0x4e5557, roughness: .7, metalness: .4 })); for (let x = 2; x < 39; x += 1.02) this.add(box(.98, .12, .9, x, GY + .04, 95.6), con, 0); for (let z = 96.5; z < 100; z += 1.02) this.add(box(.9, .12, .98, 38.6, GY + .04, z), con, 0);
   }
   shore() {
-    const M = (c, o) => new THREE.MeshStandardMaterial({ color: c, roughness: .75, ...o }), vc = this.stMat = {}, G = GY + PAD.h; this.stMesh = {};
+    const M = (c, o) => new THREE.MeshStandardMaterial({ color: c, roughness: .75, ...o }), G = GY + PAD.h;
     this.add(box(PAD.hx * 2, PAD.h, PAD.hz * 2, PAD.x, GY + PAD.h / 2, PAD.z), M(0xc3c2ba, { roughness: 1 }));
-    const eq = (k, list, sel) => { const s = station[k], m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .15 }), o = this.add(merge(list), m); o.position.set(s.x, G, s.z); o.userData.sel = { kind: 'station', id: k, name: s.name }; this.picks.push(o); this.stMesh[k] = o; };
-    // 變壓器
-    const T = [[box(2.3, 1.7, 1.45, 0, 1.15, 0), '#7f8f86'], [box(2.5, .1, 1.6, 0, 2.05, 0), '#6f7f77'], [box(2.6, .3, 1.5, 0, .15, 0), '#5c6965'], [new THREE.CylinderGeometry(.3, .3, 1.9, 14).rotateZ(Math.PI / 2).translate(-.1, 2.75, -.55), '#7f8f86'], [cyl(.06, .6, -.6, 2.35, -.5), '#6f7f77'], [cyl(.06, .6, .5, 2.35, -.5), '#6f7f77']]; for (let i = 0; i < 9; i++) for (const s of [-1, 1]) T.push([box(.06, 1.35, .55, -1 + i * .25, 1.15, s * 1.05), '#73837a']); for (const x of [-.7, 0, .7]) { T.push([cyl(.09, .75, x, 2.5, .25, 10, .05), '#7a3b22']); for (let k = 0; k < 4; k++) T.push([cyl(.15, .05, x, 2.25 + k * .15, .25), '#8a4528']); T.push([cyl(.03, .2, x, 2.95, .25), '#c9a14a']); }
-    for (const [w, d, x, z] of [[5.2, .16, 0, 2], [5.2, .16, 0, -2], [.16, 4, 2.6, 0], [.16, 4, -2.6, 0]]) T.push([box(w, .4, d, x, .2, z), '#b1afa6']); eq('tr', T);
-    // 高壓開關設備
-    const H = [[box(3.9, .18, 1.7, 0, .09, 0), '#7c8487'], [box(4, .08, 1.9, 0, 2.42, 0), '#8a9498']]; for (let i = 0; i < 4; i++) { const x = -1.42 + i * .95; H.push([box(.92, 2.2, 1.5, x, 1.28, 0), '#d5dad7'], [box(.8, .95, .03, x, 1.85, .76), '#c3cac8'], [box(.8, .95, .03, x, .75, .76), '#c3cac8'], [box(.3, .2, .04, x, 2.05, .785), '#1c2b33'], [box(.12, .12, .05, x + .25, 1.55, .785), '#d43b22']); } eq('hv', H);
-    // 低壓盤室與監控室
-    const room = (w, c, dish) => { const L = [[box(w, 2.75, 2.8, 0, 1.5, 0), c], [box(w + .15, .14, 3, 0, 2.95, 0), '#98a2a4'], [box(.95, 2.05, .05, -w / 2 + .9, 1.2, 1.42), '#5f6c70'], [box(.08, .2, .08, -w / 2 + 1.25, 1.2, 1.47), '#e0e2e0']]; for (let i = 0; i < 6; i++) L.push([box(1.1, .06, .06, w / 2 - .9, 1.7 + i * .12, 1.43), '#7b878a']); L.push([box(.85, .65, .4, w / 2 - .7, .75, 1.65), '#eceeed'], [cyl(.24, .03, w / 2 - .7, .75, 1.86, 18).rotateX(0), '#59636a']); if (dish) L.push([cyl(.04, 2.2, .8, 4, -.8), '#8b9498'], [new THREE.SphereGeometry(.42, 12, 6, 0, 6.3, 0, 1.1).rotateX(1.2).translate(.8, 4.4, -.6), '#eceeed'], [cyl(.02, 1.6, -.6, 3.8, -.9), '#8b9498']); return L; };
-    eq('lv', room(5, '#d9d6c9')); eq('scada', room(3.5, '#cfd6d4', 1));
-    // 匯流排槽、低壓電纜橋架
+    // 變壓器、開關設備與機房本體在 equipment.js。這裡是匯流排槽、低壓電纜橋架
     this.add(box(3.6, .22, .5, 34.2, G + 1.9, 107), M(0x9aa4a7, { metalness: .4 })); this.add(box(4.2, .14, .5, 27, G + .06, 107), M(0x9b998f)); for (const x of [33.6, 35.6]) this.add(box(.1, 1.9, .1, x, G + .95, 107), M(0x9aa4a7));
     // 圍籬
     const fz0 = PAD.z - PAD.hz - 1.2, fz1 = PAD.z + PAD.hz + 1.2, fx0 = PAD.x - PAD.hx - 1.2, fx1 = PAD.x + PAD.hx + 1.2, post = M(0x4f7a5c), net = new THREE.MeshStandardMaterial({ color: 0x5b8a69, alphaMap: tex(canvas(64, 64, (g, w) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, w); g.strokeStyle = '#fff'; g.lineWidth = 5; for (const x of [0, 16, 32, 48, 64]) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, w); g.stroke(); } g.beginPath(); g.moveTo(0, 0); g.lineTo(w, 0); g.stroke(); }), 0, false), transparent: true, alphaTest: .3, side: THREE.DoubleSide }); net.alphaMap.wrapS = net.alphaMap.wrapT = THREE.RepeatWrapping;
@@ -237,40 +142,42 @@ export class View {
   // ---- 狀態同步 ----
   dirty() { this.need = 1; }
   sync(sim, t) {
-    const D = this.blkData, a = U.amp.value, q = this.Q, qq = this.q2 || (this.q2 = new THREE.Quaternion()), ax = this.tmp, lv = sim.level; if (!this.jit) this.jit = blocks.map(() => [R() - .5, R() - .5, R() - .5]);
-    for (let b = 0; b < BLOCKS; b++) {
-      const x = sim.x[b], z = sim.z[b], f = sim.flip[b], s = sim.sink[b], k = sim.stack[b], j = this.jit[b], be = Math.min(1.7, sim.beach[b] * .55); let y = wave(x, z, t, a) * (be ? .3 : 1) + lv - s + k * .72 + be + sim.bob[b]; const gy = sim.bed ? -POND.depth + sim.bed[b] + .16 : -99; if (gy > y - k * .72) y = gy + k * .72;
+    const D = this.blkData, n = D.length / 8, a = U.amp.value, q = this.Q, qq = this.q2 || (this.q2 = new THREE.Quaternion()), ax = this.tmp, lv = sim.level; if (!this.jit) this.jit = Array.from({ length: n }, () => [R() - .5, R() - .5, R() - .5]);
+    for (let b = 0; b < n; b++) {
+      const x = sim.x[b], z = sim.z[b], f = sim.flip[b], s = sim.sink[b], k = sim.stack[b], j = this.jit[b], be = Math.min(1.7, sim.beach[b] * .55), sea = wave(x, z, t, a); let y = sea * (be ? .3 : 1) + lv - s + k * .72 + be + sim.bob[b]; const gy = sim.bed ? -POND.depth + sim.bed[b] + .16 : -99; if (gy > y - k * .72) y = gy + k * .72;
       const sx = (wave(x + 3, z, t, a) - wave(x - 3, z, t, a)) / 6, sz = (wave(x, z + 1.5, t, a) - wave(x, z - 1.5, t, a)) / 3; const rough = Math.min(1, k * .5 + (f > 0 ? .4 : 0) + s * .8 + sim.crush[b] * .35);
       q.setFromEuler(this.eu || (this.eu = new THREE.Euler())); this.eu.set(sz + j[0] * rough * .55, sim.th[b], -sx + j[1] * rough * .28, 'YXZ'); q.setFromEuler(this.eu); if (f > 0) { const an = f * Math.PI * (.9 + j[2] * .16); const fx = sim.fw[b * 2], fz = sim.fw[b * 2 + 1]; qq.setFromAxisAngle(ax.set(fz, 0, -fx), an); q.premultiply(qq); y += Math.sin(Math.min(f, 1) * Math.PI) * (1.2 + 5 * Math.abs(fx)) + f * .55; }
-      D.set([x, y, z, 1], b * 4); D.set([q.x, q.y, q.z, q.w], (BLOCKS + b) * 4);
+      D.set([x, y, z, sea + lv], b * 4); D.set([q.x, q.y, q.z, q.w], (n + b) * 4); // 第四個分量是水面高度，著色器用來判斷浮筒的乾濕
     } this.blkTex.needsUpdate = true;
   }
-  bpos(b, lx, ly, lz) { const D = this.blkData, i = b * 4, k = (BLOCKS + b) * 4; return new V3(lx, ly, lz).applyQuaternion(this.Q.set(D[k], D[k + 1], D[k + 2], D[k + 3])).add(new V3(D[i], D[i + 1], D[i + 2])); }
+  bpos(b, lx, ly, lz) { const D = this.blkData, i = b * 4, k = D.length / 2 + i; return new V3(lx, ly, lz).applyQuaternion(this.Q.set(D[k], D[k + 1], D[k + 2], D[k + 3])).add(new V3(D[i], D[i + 1], D[i + 2])); }
   states(sim) { // 損壞標示
-    const e = sim.done && sim.elec ? sim.elec : sim.electrical(), A = this.mMod.st.array, F = this.mFlt.st.array, W = this.mWalk.st.array; for (let m = 0; m < MODS; m++) {
+    const e = sim.done && sim.elec ? sim.elec : sim.electrical(), A = this.mMod.st.array, F = this.mFlt.st.array, W = this.mWalk.st.array; for (let m = 0; m < sim.mod.length; m++) { // 前面的走道與模組編號相同，見 equipment.js 的 LAYOUT.walkways
       const c = sim.mod[m], f = sim.fire[m], b = m / 12 | 0, u = blocks[b].unit, i = m * 4; const code = c === 2 || c === 5 ? 9 : f === 1 ? 3 : c, fl = c || f ? (sim.modC[m] || (sim.seedSet?.has(m) ? 1 : 2)) : e.off[u] ? 3 : 0;
       A[i] = !code && sim.soot[m] ? 7 : code; A[i + 1] = c === 3 ? .32 : sim.flt[m] ? .22 : 0; A[i + 2] = c === 3 ? (sim.frag[m] - .5) * .7 : c === 1 ? (sim.frag2[m] - .5) * (sim.crush[b] > .4 ? .5 : .12) : 0; A[i + 3] = fl;
       F[i] = f ? 3 : 0; F[i + 1] = f === 2 ? .34 : sim.flt[m] ? .2 : 0; F[i + 3] = f || sim.flt[m] ? (sim.fltC[m] || 2) : 0; W[i] = f === 2 ? 3 : 0; W[i + 1] = f === 2 ? .16 : 0;
     } this.mMod.st.needsUpdate = this.mFlt.st.needsUpdate = this.mWalk.st.needsUpdate = true; const I = this.mInv.st.array; sim.inv.forEach((c, i) => { I[i * 4] = c ? 3 : 0; I[i * 4 + 3] = c || 0; }); this.mInv.st.needsUpdate = true; const B = this.mAcb.st.array; sim.acb.forEach((c, i) => { B[i * 4] = c ? 3 : 0; B[i * 4 + 3] = c || 0; }); this.mAcb.st.needsUpdate = true;
     for (const k in this.stMesh) { const [f, d] = sim.st[k], m = this.stMesh[k].material, w = C(0xffffff); if (f) { w.lerp(C(0x3a3330), sim.stFire[k] ? .85 : f * .5); if (U.mark.value) w.lerp(C(d > 0 ? 0xe23a20 : 0xff9a2a), .55); } m.color.copy(w); }
   }
-  lines_(sim) {
-    const m = new THREE.Matrix4(), S = new V3(), q = new THREE.Quaternion(), e = new V3(), K = C(0), ok = C(0xc9b26a); lines.forEach((l, i) => { const s = sim.ln[i], a = new V3(l.ax, l.ay + .95, l.az), p = this.bpos(l.b, l.lx, .1, l.lz); if (!s.ok) { p.set(l.ax + (blocks[l.b].x + l.lx - l.ax) * .55, l.ay + .3, l.az + (blocks[l.b].z + l.lz - l.az) * .55); } e.subVectors(p, a); const L = e.length(); q.setFromUnitVectors(UP, e.normalize()); const w = U.xray.value > .3 ? 2 : 1.1; m.compose(a, q, S.set(w, L, w)); this.mLine.setMatrixAt(i, m); const u = sim.done && !sim.inc ? 0 : s.T / (s.cap * sim.lineK); if (!s.ok) K.set(s.c === 1 ? 0xd8201a : 0xff7a12); else if (u < .5) K.copy(ok).lerp(C(0xf0c419), u * 2); else K.set(0xf0c419).lerp(C(0xe2261a), Math.min(1, u * 2 - 1)); this.mLine.setColorAt(i, K); }); this.mLine.instanceMatrix.needsUpdate = this.mLine.instanceColor.needsUpdate = true;
+  lines_(sim, t) {
+    const B = this.mBuoy, white = C(0xffffff), m = new THREE.Matrix4(), S = new V3(), q = new THREE.Quaternion(), e = new V3(), K = C(0), ok = C(0xc9b26a); lines.forEach((l, i) => { const s = sim.ln[i], a = new V3(l.ax, l.ay + .95, l.az), p = this.bpos(l.b, l.lx, .1, l.lz); if (!s.ok) { p.set(l.ax + (blocks[l.b].x + l.lx - l.ax) * .55, l.ay + .3, l.az + (blocks[l.b].z + l.lz - l.az) * .55); } e.subVectors(p, a); const L = e.length(); q.setFromUnitVectors(UP, e.normalize()); const w = U.xray.value > .3 ? 2 : 1.1; m.compose(a, q, S.set(w, L, w)); this.mLine.setMatrixAt(i, m); const u = sim.done && !sim.inc ? 0 : s.T / (s.cap * sim.lineK); if (!s.ok) K.set(s.c === 1 ? 0xd8201a : 0xff7a12); else if (u < .5) K.copy(ok).lerp(C(0xf0c419), u * 2); else K.set(0xf0c419).lerp(C(0xe2261a), Math.min(1, u * 2 - 1)); this.mLine.setColorAt(i, K);
+      B.setMatrixAt(i, m.makeTranslation(l.ax, buoyHeight(wave(l.ax, l.az, t, U.amp.value) + sim.level, l), l.az)); B.setColorAt(i, s.ok ? white : K); }); // 錨定浮標貼著同一個水面，繫纜斷裂時與纜繩同色
+    for (const o of [this.mLine, B]) if (o.instanceColor) o.instanceMatrix.needsUpdate = o.instanceColor.needsUpdate = true;
   }
   cables_(sim) {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new V3(1, 1, 1), X = new V3(1, 0, 0); trunks.forEach((T, i) => {
       const s = sim.trunk[i], C0 = this.cab[i], st = this.bpos(acbs[i].b, acbs[i].lx, .3, acbs[i].lz), key = [st.x.toFixed(1), st.z.toFixed(1), s.s, s.at, sim.level.toFixed(1), s.burn].join(); if (key === C0.key) return; C0.key = key; for (const k of ['a', 'b']) if (C0[k]) { this.scene.remove(C0[k]); C0[k].geometry.dispose(); }
       const y = sim.level + .12, pts = [st.clone().setY(st.y + .5), new V3(st.x + ISL[i].side * 1.4, y, st.z + .6)]; for (let j = 1; j < 5; j++) { const a = T.p[j - 1], b = T.p[j]; for (let u = j > 1 ? .5 : .7; u <= 1; u += .5) pts.push(new V3(a[0] + (b[0] - a[0]) * u + (j < 4 ? Math.sin(j * 7 + i * 2 + u * 9) * .7 : 0), y, a[1] + (b[1] - a[1]) * u)); } const cv = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', .4), tube = (u0, u1) => { const P = []; for (let k = 0; k <= 40; k++) P.push(cv.getPointAt(Math.min(1, u0 + (u1 - u0) * k / 40))); return this.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(P), 90, .1, 7), this.cMat); };
-      const cut = s.s ? Math.min(.92, Math.max(.06, s.at)) : 0; if (cut) { C0.a = tube(0, cut - .02); C0.b = tube(cut + .02, 1); } else C0.a = tube(0, 1); C0.cut = cut ? cv.getPointAt(cut) : null; const n = this.nCF, K = C(0); for (let k = 0; k < n; k++) { const nk = Math.min(n - 1, Math.floor((T.len - 40) / 4.2)), u = .05 + .93 * Math.min(1, k / nk), p = cv.getPointAt(u), t = cv.getTangentAt(u); q.setFromUnitVectors(X, t); m.compose(p.setY(y - .04), q, one); this.mCF.setMatrixAt(i * n + k, m); if (k * 4.2 > T.len - 40) m.makeScale(0, 0, 0), this.mCF.setMatrixAt(i * n + k, m); const near = cut && Math.abs(u - cut) * T.len < (s.burn ? 11 : 6); K.set(near ? s.burn ? 0x1b1715 : s.c === 1 ? 0xff2a1a : 0xffc02a : 0xffffff); this.mCF.setColorAt(i * n + k, K); } this.mCF.instanceMatrix.needsUpdate = this.mCF.instanceColor.needsUpdate = true;
+      const cut = s.s ? Math.min(.92, Math.max(.06, s.at)) : 0; if (cut) { C0.a = tube(0, cut - .02); C0.b = tube(cut + .02, 1); } else C0.a = tube(0, 1); C0.cut = cut ? cv.getPointAt(cut) : null; const n = this.equipment.floatsPerTrunk, nk = floatsOn(T) - 1, K = C(0); for (let k = 0; k < n; k++) { const u = .05 + .93 * Math.min(1, k / nk), p = cv.getPointAt(u), t = cv.getTangentAt(u); q.setFromUnitVectors(X, t); m.compose(p.setY(y - .04), q, one); this.mCF.setMatrixAt(i * n + k, m); if (k > nk) m.makeScale(0, 0, 0), this.mCF.setMatrixAt(i * n + k, m); const near = cut && Math.abs(u - cut) * T.len < (s.burn ? 11 : 6); K.set(near ? s.burn ? 0x1b1715 : s.c === 1 ? 0xff2a1a : 0xffc02a : 0xffffff); this.mCF.setColorAt(i * n + k, K); } this.mCF.instanceMatrix.needsUpdate = this.mCF.instanceColor.needsUpdate = true;
     });
   }
-  loose_(sim) { const n = Math.min(sim.loose.length, this.lMax), m = new THREE.Matrix4(), S = new V3(1, 1, 1), e = new THREE.Euler(), q = new THREE.Quaternion(), p = new V3(); for (let i = 0; i < n; i++) { const l = sim.loose[sim.loose.length - n + i]; e.set(l.a, l.s * 3, l.a * .7); if (l.land === 2) e.set(.3 * Math.sin(l.a), l.s * 3, .4 * Math.cos(l.a)); m.compose(p.set(l.x, l.y + sim.level, l.z), q.setFromEuler(e), S); this.mLoose.setMatrixAt(i, m); } this.mLoose.count = n; this.mLoose.instanceMatrix.needsUpdate = true; }
+  loose_(sim) { const n = Math.min(sim.loose.length, this.mLoose.instanceMatrix.count), m = new THREE.Matrix4(), S = new V3(1, 1, 1), e = new THREE.Euler(), q = new THREE.Quaternion(), p = new V3(); for (let i = 0; i < n; i++) { const l = sim.loose[sim.loose.length - n + i]; e.set(l.a, l.s * 3, l.a * .7); if (l.land === 2) e.set(.3 * Math.sin(l.a), l.s * 3, .4 * Math.cos(l.a)); m.compose(p.set(l.x, l.y + sim.level, l.z), q.setFromEuler(e), S); this.mLoose.setMatrixAt(i, m); } this.mLoose.count = n; this.mLoose.instanceMatrix.needsUpdate = true; }
   // ---- 每幀 ----
   frame(sim, dt, t, moving) {
     U.t.value = t; const k = 1 - Math.exp(-dt * 1.6); U.storm.value += (this.stormT - U.storm.value) * k; U.xray.value += ((this.xray ? 1 : 0) - U.xray.value) * Math.min(1, dt * 6); U.amp.value = .035 + U.storm.value * .32; U.level.value = sim.level; const S = U.storm.value; U.wind.value.set(sim.dir[0], sim.dir[1]);
     this.lit(this.atmo.update(dt, S, sim.dir)); this.sea.update(dt, S, sim.dir); this.rain.visible = this.rainOn && S > .25; if (this.rain.visible) { const u = this.rain.material.uniforms; u.a.value = Math.min(.42, S * .45); u.c.value.copy(this.cam.position).lerp(this.ctl.target, .35); u.s.value = Math.min(260, Math.max(40, this.cam.position.distanceTo(this.ctl.target) * 1.1)); }
     if (this.fly) { const F = this.fly; F.u = Math.min(1, F.u + dt / 1.1); const e = F.u * F.u * (3 - 2 * F.u); this.cam.position.lerpVectors(F.p0, F.p, e); this.ctl.target.lerpVectors(F.t0, F.t, e); if (F.u >= 1) this.fly = null; } const g = this.ctl.target; g.x = Math.max(-170, Math.min(170, g.x)); g.z = Math.max(-150, Math.min(170, g.z)); g.y = Math.max(-3, Math.min(12, g.y)); this.ctl.update(); if (this.cam.position.y < 2.4) this.cam.position.y = 2.4;
-    this.sync(sim, t); this.fc = (this.fc || 0) + 1; if (this.need || moving && this.fc % 4 === 0) { this.states(sim); this.loose_(sim); this.r.shadowMap.needsUpdate = true; } this.lines_(sim); if (this.need || moving || this.fc % 10 === 0) this.cables_(sim); this.sea.setFlooded(sim.level > GY + .32); this.need = 0; this.boat.position.y = wave(this.boat.position.x, this.boat.position.z, t, U.amp.value) + sim.level; 
+    this.sync(sim, t); this.fc = (this.fc || 0) + 1; if (this.need || moving && this.fc % 4 === 0) { this.states(sim); this.loose_(sim); this.r.shadowMap.needsUpdate = true; } this.lines_(sim, t); if (this.need || moving || this.fc % 10 === 0) this.cables_(sim); this.sea.setFlooded(sim.level > GY + .32); this.need = 0; this.boat.position.y = wave(this.boat.position.x, this.boat.position.z, t, U.amp.value) + sim.level; 
     // 火與煙
     const [wx, wz] = sim.dir, V = sim.phase === 'fire' ? sim.fV : 4, src = []; if (sim.phase === 'fire' && !sim.done) for (const m of sim.active) { const [lx, lz] = modLocal(m % 12); src.push([m / 12 | 0, lx, lz]); } let cx = 0, cz = 0, cn = 0; const em = Math.min(16, src.length * .7 + (src.length ? 1 : 0)); for (let i = 0; i < em; i++) { const q = src[Math.random() * src.length | 0], p = this.bpos(q[0], q[1] + (Math.random() - .5) * 1.8, .5, q[2] + (Math.random() - .5)); cx += p.x; cz += p.z; cn++; this.emit(this.pf, p.x, p.y, p.z, { l: .5 + Math.random() * .5, v: 2 + Math.random() * 2.5, s: 1.5 + Math.random() * 1.2 }); if (i % 2 === 0) this.emit(this.ps, p.x, p.y + 1.6, p.z, { l: 4 + Math.random() * 3, v: 2.1 + Math.random() * 1.4, s: 2.2, o: .62, g: .06 + Math.random() * .08 }); }
     const spot = (x, y, z, r, big) => { this.emit(this.pf, x + (Math.random() - .5) * r, y, z + (Math.random() - .5) * r, { l: .6 + Math.random() * .6, v: 2.5 + Math.random() * 3, s: big }); if (Math.random() < .35) this.emit(this.ps, x + (Math.random() - .5) * r, y + 2, z, { l: 5 + Math.random() * 3, v: 3, s: 2.6, o: .62, g: .06 }); cx += x; cz += z; cn++; }; if (this.fireHold > 0) { this.fireHold -= dt; for (const k in sim.stFire) { const s = station[k]; for (let i = 0; i < 2; i++) spot(s.x, GY + 2.4, s.z, 2.6, 2.6); } sim.trunk.forEach((T, i) => { if (T.burn && this.cab[i].cut) { const p = this.cab[i].cut; spot(p.x, .4, p.z + (Math.random() - .5) * 9, 1, 1.3); } }); }
@@ -282,5 +189,5 @@ export class View {
   clear() { if (this.obj) { this.scene.remove(this.obj); this.obj = null; } this.objA = null; this.fireHold = 0; for (const p of [this.pf, this.ps]) p.L.forEach(q => q.a = q.l + 1); this.dirty(); }
   shot(sim, t, w = 1200, h = 720) { const r = this.r, pr = r.getPixelRatio(), s = r.getSize(new THREE.Vector2()), a = this.cam.aspect, fov = this.cam.fov; r.setPixelRatio(1); this.size(w, h); if (a < 1) { this.cam.fov = 30; this.cam.updateProjectionMatrix(); } const am = this.aim.visible; this.need = 1; this.frame(sim, 0, t, false); const u = r.domElement.toDataURL('image/jpeg', .86); this.cam.fov = fov; this.aim.visible = am; r.setPixelRatio(pr); this.size(s.x, s.y); this.need = 1; this.frame(sim, 0, t, false); return u; }
   setMark(v) { U.mark.value = v ? 1 : 0; this.dirty(); }
-  dispose() { this.sea.dispose(); this.atmo.dispose(); this.ctl.dispose(); this.r.dispose(); }
+  dispose() { this.equipment.dispose(); this.assets.dispose(); this.blkTex.dispose(); this.cMat.dispose(); for (const c of this.cab) for (const k of ['a', 'b']) c[k]?.geometry.dispose(); this.sea.dispose(); this.atmo.dispose(); this.ctl.dispose(); this.r.dispose(); }
 }
