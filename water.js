@@ -25,15 +25,16 @@ export const WAVE_GLSL = `vec3 waveField(vec2 p,float time){ vec3 s=vec3(0.); fl
 ${WAVE_LAYERS.map(w => `  a=p.x*(${num(w.kx)})+p.y*(${num(w.kz)})+time*(${num(w.omega)}); s+=vec3(sin(a),cos(a)*(${num(w.kx)}),cos(a)*(${num(w.kz)}))*(${num(w.amp)});`).join('\n')}
   return s; }`;
 
-// 振幅只在距案場中心 190 m 以外才淡出（水庫角落約 144 m），浮台、碼頭與船的水面高度與 evaluateWaveHeight 相同
-const VS = `uniform float t,amp,level; varying vec3 vW; varying vec3 vWave;
+// 振幅在 uFade 的範圍淡出。起點一定在水庫角落之外（標準案場角落約 140 m，起點 190 m），浮台、碼頭與船的水面高度與 evaluateWaveHeight 相同
+export const waveFade = ({ hx, hz }) => { const r = Math.max(190, Math.hypot(hx, hz) + 12); return [r, r + 240]; };
+const VS = `uniform float t,amp,level; uniform vec2 uFade; varying vec3 vW; varying vec3 vWave;
 ${WAVE_GLSL}
-void main(){ vec3 p=position; vec3 q=waveField(p.xz,t)*(1.-smoothstep(190.,430.,length(p.xz))); p.y=level+amp*q.x; vW=p; vWave=q; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`;
+void main(){ vec3 p=position; vec3 q=waveField(p.xz,t)*(1.-smoothstep(uFade.x,uFade.y,length(p.xz))); p.y=level+amp*q.x; vW=p; vWave=q; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`;
 
 const FS = `uniform float t,amp,storm,xray,flash,uRefl; uniform int uChop; uniform vec2 uFlow,uFog; uniform vec3 uDeep; varying vec3 vW; varying vec3 vWave;
 ${SKY_GLSL}
-const vec3 BASIN=vec3(${num(POND.hx)},${num(POND.hz)},${num(POND.r)});
-float shoreDist(vec2 p){ vec2 q=abs(p)-BASIN.xy+BASIN.z; return length(max(q,0.))+min(max(q.x,q.y),0.)-BASIN.z; }
+uniform vec3 uBasin; // 水庫的半寬、半深與圓角，換案場時只更新數值，不重新編譯著色器
+float shoreDist(vec2 p){ vec2 q=abs(p)-uBasin.xy+uBasin.z; return length(max(q,0.))+min(max(q.x,q.y),0.)-uBasin.z; }
 float bedY(float s){ return clamp(${num(-POND.depth)}+(s+4.4)*.91,${num(-POND.depth)},${num(POND.free)}); }
 vec3 chop(vec2 p,int n){
   float f=.62,a=1.,sum=0.,h=0.,an=.7; vec2 g=vec2(0.);
@@ -81,16 +82,23 @@ function wideGrid(size, seg) {
   for (let i = 0; i < a.count; i++) a.setXYZ(i, f(a.getX(i)), 0, f(a.getZ(i))); return g;
 }
 
+// 水面網格每格約 1.82 m，格數隨水庫大小增減，不同規模的案場看到同樣細緻的波浪
+const CELL = 1.82, segments = size => Math.min(360, Math.max(24, Math.round(size / CELL)));
+
 export class Water {
-  // U 是與 view.js 共用的 uniform（t、amp、level、storm、xray、flash），sky 是 Atmosphere 的 uniform
-  constructor(renderer, scene, U, sky) {
+  // U 是與 view.js 共用的 uniform（t、amp、level、storm、xray、flash），sky 是 Atmosphere 的 uniform，pond 是案場的水庫尺寸
+  constructor(renderer, scene, U, sky, pond = POND) {
     this.renderer = renderer;
-    this.uniforms = { ...sky, t: U.t, amp: U.amp, level: U.level, storm: U.storm, xray: U.xray, flash: U.flash, uFlow: { value: [0, 0] }, uChop: { value: 7 }, uRefl: { value: 1 } };
+    this.uniforms = { ...sky, t: U.t, amp: U.amp, level: U.level, storm: U.storm, xray: U.xray, flash: U.flash, uFlow: { value: [0, 0] }, uChop: { value: 7 }, uRefl: { value: 1 }, uBasin: { value: [0, 0, 0] }, uFade: { value: [0, 1] } };
     this.material = new THREE.ShaderMaterial({ transparent: true, uniforms: this.uniforms, vertexShader: VS, fragmentShader: FS });
     const make = g => { const o = new THREE.Mesh(g, this.material); o.renderOrder = 2; o.frustumCulled = false; scene.add(o); return o; };
-    // 網格密度不隨畫質改變，任何檔位的浮台都貼著同一個水面
-    this.mesh = make(new THREE.PlaneGeometry(POND.hx * 2 + 6, POND.hz * 2 + 6, 120, 96).rotateX(-Math.PI / 2));
-    this.flood = make(wideGrid(1500, 160)); this.flood.visible = false;
+    this.mesh = make(new THREE.BufferGeometry()); this.flood = make(new THREE.BufferGeometry()); this.flood.visible = false; this.resize(pond);
+  }
+  // 依水庫尺寸重建兩張網格，材質沿用。網格密度不隨畫質改變，任何檔位的浮台都貼著同一個水面
+  resize({ hx, hz, r }) {
+    const w = hx * 2 + 6, d = hz * 2 + 6, [near, far] = waveFade({ hx, hz }), k = near / 190; for (const o of [this.mesh, this.flood]) o.geometry.dispose();
+    this.mesh.geometry = new THREE.PlaneGeometry(w, d, segments(w), segments(d)).rotateX(-Math.PI / 2); this.flood.geometry = wideGrid(1500 * k, Math.round(160 * Math.min(1.5, k)));
+    this.uniforms.uBasin.value = [hx, hz, r]; this.uniforms.uFade.value = [near, far];
   }
   get active() { return shaderReady(this.renderer, this.mesh); }
   update(dt, storm, dir) { const f = this.uniforms.uFlow.value, v = dt * (.8 + storm * 1.6); f[0] += dir[0] * v; f[1] += dir[1] * v; } // 累加位移，風向改變時波紋不會跳動

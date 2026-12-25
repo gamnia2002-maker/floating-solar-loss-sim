@@ -272,6 +272,57 @@ test.describe('桌機 1440x900', () => {
   });
 });
 
+test.describe('v4.0 Round 2 動態 3D 案場重建', () => {
+  test.use({ viewport: { width: 960, height: 600 } });
+  const SIZE = { small: { islands: 2, panels: 1920, inverters: 8, stations: 1 }, standard: { islands: 4, panels: 4608, inverters: 16, stations: 1 }, large: { islands: 10, panels: 12000, inverters: 100, stations: 3 } };
+  // 至少再畫三幀，讓新的網格、交流電纜與陰影都送上 GPU
+  const drawn = async page => { const n = await page.evaluate(() => window.__fpv.view.fc); await expect.poll(() => page.evaluate(() => window.__fpv.view.fc), { timeout: wait(180000) }).toBeGreaterThan(n + 2); };
+  const rebuild = async (page, input) => { const r = await page.evaluate(c => window.__fpv.rebuildPlant(c), input); await drawn(page); return r; };
+  const memory = page => page.evaluate(() => window.__fpvDebug.memory);
+
+  test('小型、標準與大型依序重建，數量、鏡頭與介面一致', async ({ page }) => {
+    test.setTimeout(wait(600000)); await open(page, 'low'); expect(await debug(page)).toMatchObject(SIZE.standard); await page.evaluate(() => { window.__page = 1; });
+    for (const [k, cap] of [['small', '2 座浮島、1,920 片、1.06 MWp'], ['standard', '4 座浮島、4,608 片、2.53 MWp'], ['large', '10 座浮島、12,000 片、6.60 MWp']]) {
+      const r = await rebuild(page, k); expect(r).toMatchObject({ clamped: false, warnings: [], summary: { totalPanels: SIZE[k].panels, inverters: SIZE[k].inverters, pvStations: SIZE[k].stations } });
+      expect(await debug(page), k).toMatchObject({ ...SIZE[k], simInc: null, simPlaying: false, shadowsEnabled: true, fireLightPresent: true, waterShaderActive: true, skyShaderActive: true, equipmentStats: { islands: SIZE[k].islands, instances: { panels: SIZE[k].panels, inverters: SIZE[k].inverters } } });
+      await expect(page.locator('#cap')).toHaveText(cap);
+      const names = (await page.locator('#lab span').allTextContents()).filter(t => /^浮島 [A-J]$/.test(t)); expect(names).toEqual([...'ABCDEFGHIJ'].slice(0, SIZE[k].islands).map(c => `浮島 ${c}`));
+      // 每座浮島與每座電站的角落都在畫面內
+      const worst = await page.evaluate(() => {
+        const { plant: p, view } = window.__fpv, pts = []; for (const I of p.ISL) for (const x of [-p.HW, p.HW]) for (const z of [-p.HD, p.HD]) pts.push([I.x + x, 0, I.z + z]);
+        for (const S of p.stations) for (const x of [-p.PAD.hx, p.PAD.hx]) for (const z of [-p.PAD.hz, p.PAD.hz]) pts.push([S.hv.x + 10 + x, p.GY, p.PAD.z + z]);
+        return Math.max(...pts.map(q => { const v = view.tmp.clone().set(...q).project(view.cam); return Math.max(Math.abs(v.x), Math.abs(v.y)); }));
+      }); expect(worst, k).toBeLessThanOrEqual(1);
+      expect(problems, k).toEqual([]);
+    }
+    await page.locator('#lang [data-l="en"]').evaluate(e => e.click()); await expect(page.locator('#cap')).toHaveText('10 islands, 12,000 modules, 6.60 MWp');
+    expect((await page.locator('#lab span').allTextContents()).filter(t => /^Island [A-J]$/.test(t))).toHaveLength(10); expect(await leftover(page)).toEqual([]);
+    // 無效輸入不影響目前的案場，全程沒有重新載入頁面
+    expect(await page.evaluate(() => { try { window.__fpv.rebuildPlant('huge'); return ''; } catch (e) { return e.name; } })).toBe('RangeError'); expect(await debug(page)).toMatchObject(SIZE.large); expect(await page.evaluate(() => window.__page)).toBe(1);
+  });
+
+  test('大型案場重建後，颱風與火災照常演出', async ({ page }) => {
+    test.setTimeout(wait(600000)); await open(page, 'low'); await rebuild(page, 'large');
+    await page.evaluate(() => { const { plant: p, set, fire } = window.__fpv, I = p.ISL[0]; set('typhoonInc'); fire({ kind: 'water', name: '浮島 A 北側水面', x: I.x, y: 0, z: I.z - p.HD - 2 }); });
+    await started(page, 'typhoonInc'); await expect.poll(() => page.evaluate(() => window.__fpv.view.rain.visible), { timeout: wait(180000) }).toBe(true);
+    await expect.poll(async () => (await debug(page)).effectsStats.live.water, { timeout: wait(180000) }).toBeGreaterThan(0); expect(await page.evaluate(() => window.__fpv.view.r.shadowMap.enabled)).toBe(true); expect(problems).toEqual([]);
+
+    await page.evaluate(() => { const { plant: p, set, fire } = window.__fpv, b = p.bid(9, 1, 12), id = b * 12 + 3, B = p.blocks[b]; set('fireInc'); fire({ kind: 'module', id, name: p.modName(id), x: B.x, y: .7, z: B.z }); });
+    await started(page, 'fireInc'); await expect.poll(async () => (await debug(page)).fire, { timeout: wait(180000) }).toBeGreaterThan(0);
+    // 火光落在第 10 座浮島，不是標準案場的位置
+    const near = await page.evaluate(() => { const { plant: p, view: { fl } } = window.__fpv, I = p.ISL[9]; return [Math.abs(fl.position.x - I.x) <= p.HW + 5, Math.abs(fl.position.z - I.z) <= p.HD + 5]; }); expect(near).toEqual([true, true]);
+    expect(await debug(page)).toMatchObject({ ...SIZE.large, shadowsEnabled: true, fireLightPresent: true }); expect(await page.evaluate(() => window.__fpv.view.r.shadowMap.enabled)).toBe(true); expect(problems).toEqual([]);
+  });
+
+  test('反覆重建不洩漏 GPU 幾何與貼圖', async ({ page }) => {
+    test.setTimeout(wait(900000)); await open(page, 'low'); await drawn(page); const first = await memory(page), seen = { standard: first }, log = [['初次載入', first]];
+    for (const k of ['small', 'standard', 'large', 'standard', 'small', 'standard']) { await rebuild(page, k); const m = await memory(page); log.push([k, m]); seen[k] ??= m; }
+    for (const [k, m] of log) console.log(`[GPU 記憶體] ${k}：geometries ${m.geometries}，textures ${m.textures}`);
+    for (const [k, m] of log.slice(1)) expect(m, k).toEqual(seen[k]); // 同一種案場每次都相同，最後的標準案場等於初次載入
+    expect(log.at(-1)[1]).toEqual(first); expect((await debug(page)).equipmentStats).toMatchObject({ texturesDisposed: 0, materialsDisposed: 0, geometriesDisposed: 0 }); // 共用資產沒有被釋放
+  });
+});
+
 for (const [width, height] of [[390, 844], [375, 667]]) test.describe(`iPhone ${width}x${height}`, () => {
   test.use({ viewport: { width, height }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
 

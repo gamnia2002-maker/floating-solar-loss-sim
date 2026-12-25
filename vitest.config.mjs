@@ -11,5 +11,5 @@ export default defineConfig({
       { find: /^three\/addons\//, replacement: `${vendor}addons/` },
     ],
   },
-  test: { environment: 'node', include: ['tests/unit.test.mjs', 'tests/parametric.test.mjs'], testTimeout: 120000 },
+  test: { environment: 'node', include: ['tests/unit.test.mjs', 'tests/parametric.test.mjs', 'tests/dynamic3d.test.mjs'], testTimeout: 120000 },
 });

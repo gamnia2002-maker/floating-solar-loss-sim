@@ -42,7 +42,8 @@ Three.js 0.170.0 已放在 `vendor/`，執行時不連外部網路。第一次�
 | `fields.js` | 事故種類與可調條件 |
 | `sim.js` | 損失模擬引擎 |
 | `curve.js` | 背景計算風速曲線 |
-| `view.js` | 3D 場景 |
+| `view.js` | 3D 場景與換案場 |
+| `landscape.js` | 案場周邊、鏡位與陰影範圍的計算 |
 | `water.js` | 水面與共用波浪 |
 | `atmosphere.js` | 天空、天候與環境反射 |
 | `equipment.js` | 設備的幾何、材質與配置 |

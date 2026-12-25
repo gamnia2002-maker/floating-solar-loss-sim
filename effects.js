@@ -100,7 +100,7 @@ const WHITE = [.90, .94, .96], FOAM = [.80, .86, .88], ICE = [.93, .97, 1], DUST
 export class Effects {
   // U 是與 view.js 共用的 uniform（t、amp、level），水面高度與浮台使用同一個波浪函式
   constructor(parent, site, U, random = Math.random) {
-    this.U = U; this.random = random; this.layout = effectsLayout(site); this.scale = 1; this.disposed = false; this.debt = {}; this.flashT = Infinity; this.ice = null; const { capacity } = this.layout;
+    this.U = U; this.random = random; this.layout = effectsLayout(site); this.pondOut = siteOf(site).pondOut ?? pondOut; this.scale = 1; this.disposed = false; this.debt = {}; this.flashT = Infinity; this.ice = null; const { capacity } = this.layout;
     // 兩個材質共用同一個尺寸 uniform，飛沫、水花、冰雹與煙共用一般混合，火星使用疊加混合
     this.size = { value: 600 }; const make = blending => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending, uniforms: { h: this.size }, vertexShader: VS, fragmentShader: FS }); this.soft = make(THREE.NormalBlending); this.glow = make(THREE.AdditiveBlending);
     this.smoke = new Pool(parent, capacity.smoke, this.soft, 5); this.ember = new Pool(parent, capacity.ember, this.glow, 6); this.water = new Pool(parent, capacity.water, this.soft, 7); this.debris = new Debris(parent, capacity.debris);
@@ -116,7 +116,7 @@ export class Effects {
   surface(x, z) {
     const { t, amp, level } = this.U, sea = evaluateWaveHeight(x, z, t.value, amp.value) + level.value;
     for (const q of this.layout.islands) if (x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1) return { y: sea + DECK, solid: true };
-    return pondOut(x, z)[0] > 1.5 && level.value < GY ? { y: GY, solid: true } : { y: sea, solid: false };
+    return this.pondOut(x, z)[0] > 1.5 && level.value < GY ? { y: GY, solid: true } : { y: sea, solid: false };
   }
 
   // ---- 觸發 ----

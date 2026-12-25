@@ -21,7 +21,8 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 | `fields.js` | 事故種類與可調條件 |
 | `sim.js` | 損失模擬引擎，純計算，不依賴畫面 |
 | `curve.js` | 在 Worker 計算風速損失曲線 |
-| `view.js` | Three.js 場景與三段畫質 |
+| `view.js` | Three.js 場景、三段畫質與 `rebuildPlant()` 換案場 |
+| `landscape.js` | v4.0 第 2 輪：案場範圍、岸上設施、田區與樹、鏡位、陰影範圍與場景標籤，純計算，不依賴 Three.js |
 | `water.js` | V3：水面著色器，以及 CPU 與 GPU 共用的波浪參數 |
 | `atmosphere.js` | V3：天空、天候設定與動態環境反射貼圖 |
 | `equipment.js` | V3：設備的幾何、材質、配置與釋放，依案場設定建立 |
@@ -87,7 +88,7 @@ GitHub Repo：<https://github.com/gamnia2002-maker/floating-solar-loss-sim>
 - V3 Round 2 起，省電檔不讀取設備的凹凸貼圖（`detail: false`）。設備的形狀、數量、顏色、粗糙度與陰影在各檔位完全相同。
 - 陰影的 `bias` 與 `normalBias` 隨解析度調整，避免低解析度出現條紋。`bias` 另外隨太陽仰角放大。
 - 使用者的選擇存在 localStorage 的 `fpv-quality`，值為 `high`、`balanced` 或 `low`。
-- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`lang`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。V3 新增 `atmosphereMode`、`pmremRebuilds`、`pmremDisposals`、`activeEnvTargets`、`waterShaderActive`、`skyShaderActive`，後兩項只有在著色器連結成功且實際畫過之後才為 `true`。Round 2 新增 `equipmentStats`，內容見「資產架構與 v4.0 相容」。Round 3 新增 `effectsStats`、`audioMuted`、`audioContextCreated`、`audioUnlocked`、`audioActiveLayers` 與 `audioDisposed`，內容見「Round 3」兩節。
+- `window.__fpvDebug` 提供唯讀診斷資訊：`quality`、`dpr`、`shadowMapSize`、`particleScale`、`shadowsEnabled`、`fireLightPresent`、`camPos`、`lang`、`simInc`、`simPlaying`、`simDone`、`islands`、`panels`、`incidents`。V3 新增 `atmosphereMode`、`pmremRebuilds`、`pmremDisposals`、`activeEnvTargets`、`waterShaderActive`、`skyShaderActive`，後兩項只有在著色器連結成功且實際畫過之後才為 `true`。Round 2 新增 `equipmentStats`，內容見「資產架構與 v4.0 相容」。Round 3 新增 `effectsStats`、`audioMuted`、`audioContextCreated`、`audioUnlocked`、`audioActiveLayers` 與 `audioDisposed`，內容見「Round 3」兩節。v4.0 第 2 輪起 `islands` 與 `panels` 隨目前案場改變，並新增 `inverters`、`stations`、`plant`、`memory`、`cameraLimits` 與 `shadowFrustum`。
 
 ## 手機底部抽屜
 
@@ -342,16 +343,75 @@ iOS Safari 與預設靜音規範，後續修改不可放寬：
 - 2026-12-25 以 Node.js 24.24.0 單獨執行參數化測試。大型案場 11 種預設事故與理賠試算共 2,894 毫秒，其中颱風 1,142 毫秒、地震 836 毫秒。計時不含建場與 3D 算圖，耗時會隨執行環境與同時執行的工作變動。
 - 2026-12-25 完整回歸：Vitest 247 項全數通過。Playwright 25 項全數通過，0 失敗，耗時 41.0 分鐘。標準案場 11 種事故與 v3 基準以嚴格相等比對，沒有浮點容差，逐片隱裂亦完全一致。
 
+## v4.0 第 2 輪：動態 3D 案場重建
+
+3D 場景、模擬、理賠試算、報告、匯出與介面摘要可以在不重新載入頁面的情況下換成另一座案場。預設載入仍是標準案場。設定案場的介面留待後續輪次，本輪只提供程式介面。
+
+### `rebuildPlant()` 用法
+
+```js
+const r = window.__fpv.rebuildPlant('large'); // 'small'、'standard'、'large'
+window.__fpv.rebuildPlant({ islands: 3, arraysPerIsland: 8, panelsPerArray: 480, invertersPerArray: 4, pvStations: 2 });
+// r = { config, clamped, warnings, summary }
+```
+
+- 輸入先經 `plant.js` 的 `resolvePlantConfig()`。超出範圍的數值調整到允許範圍，並在 `warnings` 附雙語說明。名稱不存在或不是物件時丟出 `RangeError`，目前的案場不受影響。
+- `app.js` 先建好 `buildPlant(config)`，成功後才一次更換 `plant`、`sim`、`probe` 與 3D 場景。`probe` 是未受損的模擬，只供點選判斷。
+- 事故結果、點選位置、比較基準、風速曲線與報告都屬於舊案場，換案場時清除。資產、事故條件、理賠參數、語系、畫質與音效設定保留。
+- 儲存的情境會記錄案場設定 `cfg`。設定與目前案場不同時，只載入條件與資產，不沿用點選位置。沒有 `cfg` 的舊情境視為標準案場。
+- `window.__fpv.plant` 是目前案場。`window.__fpvDebug` 的 `plant` 為容量與數量摘要，`memory` 為 `renderer.info.memory` 的 `geometries` 與 `textures`。
+
+### 重建流程與資源歸屬
+
+`View.rebuildPlant(plant)` 是唯一流程，初次載入與換案場都走這裡。順序是先釋放舊的，再建立新的。設備幾何的 CPU 資料留在快取，下次使用時重新上傳。
+
+| 資源 | 處理方式 |
+|---|---|
+| `textures.js` 貼圖、`equipment.js` 材質與幾何快取 | 共用，不釋放 |
+| `view.mats` 的地面、混凝土、圍籬等材質與貼圖、遠山、雨、火焰與煙霧、瞄準圈 | 只建立一次，沿用 |
+| 天空、環境反射貼圖、陰影貼圖、水面材質 | 沿用，水面只更新尺寸 uniform |
+| 設備網格與實例屬性、浮台資料貼圖、交流電纜、特效粒子 | 每次釋放後重建 |
+| `view.land` 群組：堤岸、水底、田區、樹、護管、人孔、電纜溝、場區、圍籬、電桿、碼頭、工作船、監視器 | 整組釋放後重建 |
+| 水面兩張網格 | 依水庫尺寸重建，每格維持約 1.82 m |
+
+- 多座電站共用設備幾何，第 2 座起各有自己的材質（`station:1:tr` 等），受損時才能分別變色。材質沿用同一組貼圖，再次換回時不重複建立。
+- 電站場區相距 40 m，各有基礎版、圍籬、門牌與併接電桿。點選結果的 `station` 為電站索引，從 0 起算。
+- 場景標籤是 HTML 文字，不占用 GPU。浮島依序為 `浮島 A` 到 `浮島 J`，英文為 `Island A` 到 `Island J`。
+- 大型案場的霧、遠山、外圍地面與鏡頭遠端依 `worldScale()` 等比放大，標準案場為 1。水面波浪的淡出起點一定在水庫角落之外，浮台與水面使用相同高度。
+
+### 自動取景與陰影範圍
+
+`plantBounds()` 取得浮島、電站場區與水庫的範圍。令鏡頭方向為單位向量 d，畫面右方與上方為 r 與 u，視角一半的正切為 t，畫面寬高比為 a。點 q 相對於注視點，要入鏡所需的距離為：
+
+```text
+D(q) = q·d + max(|q·r| / (t × a), |q·u| / t)
+```
+
+- `fitDistance()` 取所有角點的最大值。全景與俯視的距離再乘上 `max(1.02, 標準案場原距離 / 標準案場所需距離)`，保留原本的觀看方向與留白比例，並至少留 2% 餘裕。
+- 浮台、Inverter 與水下錨定鏡位以最靠近南岸的浮島為基準，標準案場的位置不變。PV Station 鏡位在多座電站時退到全部入鏡。
+- 縮放範圍、平移範圍與點選距離由 `cameraLimits()` 計算，最遠距離以窄長直式畫面估算。
+- `shadowFit()` 把浮島（外擴 12 m）與場區的角點投影到太陽座標，正方形範圍取較長邊，深度也由同一批角點決定。太陽方向或案場改變才重算。`bias` 與 `normalBias` 依深度與每個陰影像素涵蓋的長度換算。陰影在任何規模都開啟。
+- 標準案場的差異：原本的全景在窄於約 1 的畫面會切到浮島角落，現在會自動退後。以寬高比 0.78 手算約遠 7% 到 8%，寬畫面不變。最遠縮放距離也由 620 m 放寬到約 950 m。
+
+### 驗證狀態
+
+- 新增 `tests/dynamic3d.test.mjs`：各種規模的取景、陰影、1 到 4 座電站、標籤 A 到 J、周邊避讓，以及在沒有 WebGL 的環境執行 `View.rebuildPlant()`，核對網格數量、點選、變色與幾何釋放。
+- `tests/e2e.spec.mjs` 新增 3 項，名稱含 `v4.0 Round 2`：三種規模重建、大型案場的颱風與火災、反覆重建的 GPU 記憶體。記憶體測試依「小型、標準、大型、標準、小型、標準」重建，逐步印出 `geometries` 與 `textures`，並要求同一種案場每次數值相同，最後的標準案場等於初次載入。
+- 2026-12-25 Stage R2-A 實測結果：Vitest **282／282** 全數通過；Playwright `v4.0 Round 2` 3 項新測試 **3／3** 全數通過（含大型 10 座浮島／12,000 片颱風與火災演出、陰影與火光保留驗證）。
+- 實測 GPU 記憶體（`renderer.info.memory`，`small → standard → large → standard → small → standard`）：初次載入 `geometries 92, textures 20` → `small (88, 20)` → `standard (92, 20)` → `large (142, 20)` → `standard (92, 20)` → `small (88, 20)` → `standard (92, 20)`，零持續成長、零 GPU 記憶體洩漏，共用貼圖與材質釋放數為 0。
+- 2026-12-25 Stage R2-B 完整回歸：Playwright 28 項全數通過（既有 25 項加 v4.0 Round 2 新增 3 項），0 失敗，0 略過，耗時 44.3 分鐘。Vitest 再次確認 282／282 全數通過。PR #7 送交複核，尚未合併，也未部署。
+
 ## 離線展示
 
 頁面載入時沒有任何外部網路請求。唯一的外部網址是「模型依據」裡的參考案例，使用者點擊才會開啟。
 
-`sw.js` 目前的快取版本為 `fpv-offline-v5`，預先快取以下檔案：
+`sw.js` 目前的快取版本為 `fpv-offline-v6`，預先快取以下檔案：
 
 - `./`、`index.html`、`thumb.jpg`
 - `app.js`、`assets.js`、`curve.js`、`fields.js`、`plant.js`、`report.js`、`sim.js`、`view.js`
 - V2 新增：`advice.js`、`claims.js`、`export.js`、`i18n.js`
 - V3 新增：`water.js`、`atmosphere.js`、`equipment.js`、`textures.js`、`effects.js`、`audio.js`
+- v4.0 第 2 輪新增：`landscape.js`
 - `vendor/three/three.module.min.js`
 - `vendor/three/addons/controls/OrbitControls.js`
 
@@ -420,6 +480,7 @@ npm run test:e2e
 ### v4.0：參數化案場（開發中）
 
 - 第 1 輪涵蓋案場設定、設備配線、空間鄰接索引與理賠試算。
+- 第 2 輪涵蓋 3D 場景重建、自動取景、陰影範圍與 GPU 資源釋放。Stage R2-A 與 R2-B 已完成，Vitest 282／282 與完整 Playwright 28／28 全數通過，PR #7 待複核，尚未合併。
 
 ### 後續候選方向，尚未定案
 
@@ -434,7 +495,8 @@ npm run test:e2e
 | 項目 | 內容 |
 |---|---|
 | 正式版本 | V2：理賠專業化、雙語與匯出，已上線 |
-| 開發中 | v4.0 第 1 輪，分支 `feat/v4-r1-parametric-core` |
+| 開發中 | v4.0 第 2 輪，分支 `feat/v4-r2-dynamic-3d`（Stage R2-A 驗證通過，待 Stage R2-B 完整回歸） |
+| v4.0 第 1 輪 | 參數化案場核心，PR #6 合併 commit `9f92a5e` |
 | V3 基準 | `main` 的 `2a9d885`，包含第 3 輪進階物理特效與音效 |
 | V3 Round 2 | 設備外觀，PR #4 合併 commit `3d25a51` |
 | V3 Round 1 | 環境與光影，PR #3 合併 commit `732d38a` |

@@ -7,9 +7,13 @@ import { PLAIN, TextureLibrary, tileUV } from './textures.js';
 
 // ---- 案場設定 ----
 // 預設就是 plant.js 的 4 座浮島與 4,608 片模組。自訂案場時，沒有提供的設備一律視為沒有，不會混入預設案場的座標
-export const DEFAULT_SITE = Object.freeze({ islands: ISL, blocks, pins, lines, inverters, acbs, trunks, station, grid: Object.freeze({ bx: BX, bz: BZ }), perBlock: 12 });
+export const DEFAULT_SITE = Object.freeze({ islands: ISL, blocks, pins, lines, inverters, acbs, trunks, station, stations: [station], grid: Object.freeze({ bx: BX, bz: BZ }), perBlock: 12 });
 const EMPTY = { islands: [], blocks: [], pins: [], lines: [], inverters: [], acbs: [], trunks: [], station: {}, grid: DEFAULT_SITE.grid, perBlock: 12 };
-export const siteOf = site => !site || site === DEFAULT_SITE ? DEFAULT_SITE : { ...EMPTY, ...site };
+// 岸上電站以 stations 為準。只提供 station 的設定視為一座電站
+export function siteOf(site) {
+  if (!site || site === DEFAULT_SITE) return DEFAULT_SITE; const S = { ...EMPTY, ...site };
+  S.stations ??= Object.keys(S.station).length ? [S.station] : []; return S;
+}
 
 // ---- 幾何小工具 ----
 const C = c => new THREE.Color(c);
@@ -287,12 +291,14 @@ export class Equipment {
     fixed('cleats', 'cleat', 'equipment'); free('ropes', 'rope', 'rope', S.lines.length, false, true); free('buoys', 'buoy', 'marine', S.lines.length, true, true);
     const a = free('anchors', 'anchor', 'marine', S.lines.length, false), m = new THREE.Matrix4(); S.lines.forEach((l, i) => a.setMatrixAt(i, m.makeTranslation(l.ax, l.ay, l.az)));
     free('cableFloats', 'cableFloat', 'marine', S.trunks.length * this.floatsPerTrunk, true, true);
-    this.station = {}; for (const k in S.station) { const o = put(`station:${k}`, new THREE.Mesh(assets.geometry(`station:${k}`), assets.material(`station:${k}`)), 1); o.castShadow = o.receiveShadow = true; o.position.set(S.station[k].x, GY + PAD.h, S.station[k].z); this.station[k] = o; }
+    // 每座電站各有四件設備。幾何共用，材質依電站分開，受損時才能分別變色。第一座沿用原本的名稱
+    this.stations = S.stations.map((T, i) => { const set = {}; for (const k in T) { const id = i ? `station:${i}:${k}` : `station:${k}`, o = put(id, new THREE.Mesh(assets.geometry(`station:${k}`), assets.material(id)), 1); o.castShadow = o.receiveShadow = true; o.position.set(T[k].x, GY + PAD.h, T[k].z); set[k] = o; } return set; });
+    this.station = this.stations[0] || {}; for (const [k, n] of Object.entries(this.counts)) if (!n) M[k].visible = false; // 沒有這種設備時不送出空的繪圖指令
   }
   get stats() { return { ...this.assets.stats, islands: this.site.islands.length, meshes: Object.keys(this.meshes).length, instances: { ...this.counts }, siteDisposed: this.disposed }; }
   // 只釋放這座案場的 GPU 資源。共用幾何的 CPU 資料仍在快取，下次使用時會重新上傳，所以換案場要先 dispose() 再建立新的
   dispose() {
-    if (this.disposed) return; this.disposed = true; for (const m of Object.values(this.meshes)) { m.removeFromParent(); if (m.isInstancedMesh) m.dispose(); m.geometry.dispose(); } this.meshes = {}; this.station = {}; this.counts = {};
+    if (this.disposed) return; this.disposed = true; for (const m of Object.values(this.meshes)) { m.removeFromParent(); if (m.isInstancedMesh) m.dispose(); m.geometry.dispose(); } this.meshes = {}; this.station = {}; this.stations = []; this.counts = {};
   }
 }
 // 浮標停在錨定塊正上方的水面。水位低於池底時擱在池底
